@@ -1,0 +1,69 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{amsmath}
+\title{Gaussian Process Monitoring for Cyber-Physical Out-of-Distribution Detection in Safe Distribution Grid DRL}
+\author{Daniel M. Glover and Anamika Dubey}
+\begin{document}
+\maketitle
+\begin{abstract}
+Deep reinforcement learning policies can make confident but unsafe decisions when
+telemetry is corrupted or when input states differ from the training domain. This
+research direction proposes a GP monitoring layer that detects out-of-distribution
+states, false-data injection, sensor drift, and abrupt operating shifts. Detected
+uncertain states trigger a safe hold, validated fallback controller, or human operator
+review before grid actions are dispatched.
+\end{abstract}
+
+\section{Motivation}
+Distribution systems are sensitive to missing, noisy, stale, and manipulated
+measurements. DRL value and policy networks generally do not expose whether their
+state-action mapping is supported by prior observations. A separate OOD monitor can
+provide situational awareness and protect the grid from corrupted policy input.
+
+\section{Threat and Shift Models}
+The first study models bounded sensor offset, Gaussian sensor noise, stale-state
+vectors, and single-/multi-meter corruption. The FDI measurement model is
+\[
+\tilde v_t=v_t+\delta_t,\qquad
+\|\delta_t\|_\infty\leq\delta^{\max}.
+\]
+The same framework can be extended to missing measurements and communication delays.
+
+\section{GP Classification}
+A GP classifier learns the boundary between trusted training states and anomalous
+states using generated negative examples or calibrated distance thresholds. For
+multi-meter input $x_t$, the GP produces class probabilities and predictive variance:
+\[
+P(y_t=\mathrm{trusted}\mid x_t),\qquad
+\sigma_t^2.
+\]
+An alarm is raised when either confidence or predictive variance crosses a calibrated
+threshold.
+
+\section{Safe Control Response}
+The response policy is independent of the DRL policy:
+\begin{enumerate}
+\item hold the last barrier-certified action;
+\item apply standard droop or local voltage control;
+\item switch to MPC or a validated voltage-control fallback;
+\item notify the operator for confirmation or topology review.
+\end{enumerate}
+
+\section{Case Study}
+The existing 30-day OpenDSS volt-VAR study provides normal voltage vectors. Synthetic
+FDI traces should include random offsets, coordinated multi-meter offsets, and
+temporally increasing attacks. GP training should use clean measurements plus bounded
+noise rather than assuming that all attack shapes are known.
+
+\section{Evaluation Protocol}
+The experiment should compare GP monitoring with energy-based, reconstruction-error,
+Mahalanobis-distance, and DNN-softmax baselines. Metrics include detection precision,
+recall, false alarms, detection delay, voltage violations, action hold frequency,
+fallback activation count, and operator workload.
+
+\section{Expected Contribution}
+This work will establish whether a GP probability and variance layer can provide
+usable early warning for corrupted state vectors in DRL grid control. The key result
+is not only detection accuracy, but also whether detection reduces unsafe voltage
+actions and remains operationally practical.
+\end{document}

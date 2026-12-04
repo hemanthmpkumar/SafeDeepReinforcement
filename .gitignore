@@ -1,0 +1,39 @@
+.DS_Store
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Source documents and data whose redistribution rights have not been verified.
+/WSU_Dissertation_DGlover_final.pdf
+/WSU_Dissertation_DGlover_final.docx
+/WSU_Dissertation_TeX/
+/references/
+/feeder/
+/third_party/
+/artifacts/
+/tex/safe_drl_distribution_paper/
+/tex/ev_charging_control/data/*.csv
+/tex/ev_charging_opendss/data/*.csv
+/tex/ev_charging_opendss/data/*.CSV
+*.zip
+
+# Publisher assets whose redistribution terms have not been verified.
+ieeeaccess.cls
+spotcolor.sty
+bullet.png
+logo.png
+notaglinelogo.png
+t1-*.pfb
+t1-*.tfm
+t1-*.map
+t1*.fd
+/tex/journal_versions/*/ieee_access/manuscript.pdf
+
+# LaTeX build intermediates.
+*.aux
+*.bbl
+*.blg
+*.log
+*.out
+*.spl

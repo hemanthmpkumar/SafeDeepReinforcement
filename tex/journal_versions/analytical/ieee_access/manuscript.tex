@@ -1,0 +1,1049 @@
+\documentclass[nolineno]{ieeeaccess}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{url}
+\newsavebox{\tablefitbox}
+\newenvironment{fittable}{\begin{lrbox}{\tablefitbox}}%
+{\end{lrbox}\ifdim\wd\tablefitbox>\linewidth
+\resizebox{\linewidth}{!}{\usebox{\tablefitbox}}\else\usebox{\tablefitbox}\fi}
+\emergencystretch=3em
+\DeclareFontFamily{T1}{pcr}{}
+\DeclareFontShape{T1}{pcr}{n}{n}{<->ssub * cmtt/m/n}{}
+\input{failure_macros.tex}
+\input{reward_diagnostic_macros.tex}
+\input{sac_mechanism_macros.tex}
+\begin{document}
+\history{}
+\doi{Not yet assigned}
+\vol{TBD}
+\year{TBD}
+\markboth{}{}
+\title{Reward Timing and Algorithm Sensitivity in Synthetic EV Charging: A Controlled Failure Study}
+\author{\uppercase{Hemanth Manchabale Papachappa} and
+\uppercase{Aniruddha Ganguly}\authorrefmark{1}}
+\address[1]{E-mail: emailtoaniruddhaganguly@gmail.com.}
+\corresp{Corresponding author: Hemanth Manchabale Papachappa (e-mail: hemanthmpkumar123@gmail.com; ORCID: 0009-0007-1398-9451).}
+\begin{abstract}
+The timing of service feedback can influence the behavior of reinforcement
+learning controllers for electric vehicle (EV) charging. This work examines
+that influence within a synthetic task containing ten EVs, hourly profile
+shapes, and scalar voltage and transformer-loading proxies rather than a
+calibrated feeder. Ten independently seeded advantage actor--critic (A2C), proximal policy optimization (PPO), and soft actor--critic (SAC) models are
+trained for 51,840 steps in each of six controlled regimes and evaluated on
+30 shared scenarios. Shifting service feedback from departure to charging
+preserves the undiscounted return of a fixed trajectory while changing its
+discounted objective. The resulting dense-minus-delayed satisfaction differences are
+\FailureRewardADelta, \FailureRewardPDelta, and \FailureRewardSDelta\
+percentage points for A2C, PPO, and automatic-entropy SAC, respectively.
+For fixed-entropy SAC, lowering the coefficient from 0.145 to 0.01 changes
+the timing effect by \MechLowMinusFullTimingInteractionDelta\ points
+[95\% paired bootstrap: \MechLowMinusFullTimingInteractionLow,
+\MechLowMinusFullTimingInteractionHigh]. At 0.145, excluding disconnected
+actions from entropy changes the effect by
+\MechConnectedMinusFullTimingInteractionDelta\ points
+[\MechConnectedMinusFullTimingInteractionLow,
+\MechConnectedMinusFullTimingInteractionHigh]. Stochastic-execution and
+soft-critic audits inform the interpretation without identifying a unique
+mechanism. An assumed 0.8 p.u. headroom regime activates the action filter.
+A more severe evaluation-only threshold also exercises transformer penalties,
+although its no-EV baseline is infeasible. The findings neither establish a
+general algorithm ranking nor validate safe operation on a physical feeder.
+\end{abstract}
+\begin{keywords}
+Analytical proxy, Electric vehicle charging, Entropy regularization, Reward timing, Synthetic benchmark.
+\end{keywords}
+\titlepgskip=-21pt
+\maketitle
+
+\section{Introduction}
+\footnote{AI-assisted drafting and revision: \cite{copilot_assistance}.}
+The increasing use of electric vehicles (EVs) introduces a flexible electrical
+demand whose timing is determined by vehicle arrivals and departures, initial
+state of charge, and available charging power. When multiple vehicles charge
+simultaneously, their demand can coincide with local load and photovoltaic
+(PV) production, motivating coordinated operation at the distribution-system
+level. Prior work has formulated charging schedules as Markov decision
+processes and investigated reinforcement learning under uncertain EV behavior
+and real-time scheduling conditions
+\cite{ding2020,wan2019}. Other work has considered active- and reactive-power
+coordination to provide network services \cite{wang2023evcoord}, while
+probabilistic forecasting has been used to represent uncertainty in charging
+station demand \cite{li2023forecast}. These studies illustrate that the
+charging objective, information available to the controller, and electrical
+representation all influence the conclusions drawn from a scheduling study.
+
+These modeling choices are particularly important when evaluating learned
+controllers. Deep reinforcement learning has been applied to
+distribution-system management, where safety, robustness, and sample
+efficiency remain central research concerns
+\cite{gao2021drlgrid,li2022safe}. However, results obtained with different fleet
+models, network representations, and safety mechanisms are not directly
+comparable. Scalar voltage and loading estimates, in particular, cannot
+replace feeder power-flow calculations. The present work therefore addresses
+a narrower question than general effectiveness or physical safety: how does
+moving service feedback from departure to the charging interval interact with
+advantage actor--critic (A2C), proximal policy optimization (PPO), and soft
+actor--critic (SAC) in a common synthetic task?
+
+An initial comparison of A2C with reference policies establishes the observed
+failure case. Matched SAC interventions vary the entropy coefficient and the
+inclusion of disconnected action dimensions in the entropy objective.
+Stochastic-execution and soft-critic audits provide additional evidence for
+interpreting the outcomes. Variations in deadline, observability, headroom,
+and arrival pattern serve as boundary conditions rather than a factorial
+analysis of reward timing.
+
+The following sections define the charging task, analytical proxies, and
+heuristic action filter before evaluating ten independently trained models per
+algorithm and reward regime on 30 shared scenarios. Public hourly load and PV
+profiles distributed with DSS-Gymnasium provide temporal input shapes
+\cite{dssgym}, while EV sessions are generated synthetically. The contribution
+is a controlled reward-timing study and local benchmark protocol; it is not an
+OpenDSS EV co-simulation, a calibrated feeder study, or a validation of
+network safety. Figure~\ref{fig:workflow} summarizes the original A2C
+reference-comparison workflow.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.98\textwidth]{study_workflow.pdf}
+\caption{Study workflow. Public hourly profiles and synthetic EV sessions drive an
+analytical environment. Ten A2C training seeds are evaluated deterministically on
+the same 30 generated scenarios as the four reference policies. The shared
+heuristic filter is applied to every policy.}
+\label{fig:workflow}
+\end{figure*}
+
+\section{Related Work}
+\footnote{AI-assisted drafting and revision: \cite{copilot_assistance}.}
+Research on EV charging includes both the scheduling of vehicles to meet
+energy requirements and the coordination of charging to support network
+operation. Ding \emph{et al.} formulate charging as a Markov decision
+process and use deep deterministic policy-gradient learning to address
+stochastic EV behavior under modeled physical constraints \cite{ding2020}.
+Wan \emph{et al.} develop a model-free real-time scheduler that accounts for
+uncertainty in traffic, customer behavior, and electricity prices
+\cite{wan2019}. Moving from the individual schedule to network services, Wang
+\emph{et al.} study multi-agent active- and reactive-power coordination,
+including voltage regulation, on a modified IEEE 15-bus system
+\cite{wang2023evcoord}. These works address objectives and physical models that
+differ from those of the present study, which considers active charging power
+and scalar analytical proxies rather than reactive power or vehicle-to-grid
+operation.
+
+An additional distinction concerns the representation of uncertainty. Li
+\emph{et al.} combine an LSTM point forecast with a reinforcement-learning-based
+uncertainty model for charging-station power and evaluate their method using
+real charging-station data \cite{li2023forecast}. In the present experiment,
+arrivals and charging requirements are not inferred from measurements. They are
+sampled from a specified synthetic generator, while the public hourly load and
+PV files provide temporal shapes for the analytical proxy. The resulting
+scenario variation supports a controlled comparison within this benchmark, but
+does not establish performance over an observed fleet or a broader population
+of profile days.
+
+SustainGym already provides EV-charging benchmarks, tests distribution shifts,
+and reports settings in which standard RL methods perform poorly
+\cite{yeh2023sustaingym}. The present work does not claim the first EV
+failure benchmark. Its narrower contribution is a set of interventions in one
+explicit scalar proxy, including an evaluation of reward-timing changes and
+action patterns alongside baseline-relative headroom.
+
+The meaning of a safety result likewise depends on the mechanism and physical
+model being evaluated. Li and He formulate distribution-network operation as a
+constrained Markov decision process and use constrained policy optimization for
+voltage regulation under renewable and load uncertainty \cite{li2022safe}.
+Other approaches combine model-free learning with control-barrier-based
+controllers and online learning of unknown dynamics, derive barrier functions
+from explicit state constraints, or use generative soft barriers to target hard
+chance constraints in unknown stochastic environments
+\cite{cheng2019,lee2023cbf,wang2023softbarrier}. The action filter in this study
+is more limited: it clips charging requests and applies analytical
+transformer-headroom and lower-voltage checks. It is a heuristic projection,
+not a formal safety mechanism, and its behavior can be assessed only when the
+chosen scenarios actually exercise those checks.
+
+These distinctions define the role of the present study in relation to prior
+work. The following sections examine controlled interventions within an
+uncalibrated analytical benchmark rather than claim a new network-control
+result.
+
+\section{EV Charging Problem Formulation}
+\footnote{AI-assisted drafting and revision: \cite{copilot_assistance}.}
+\subsection{State, Action, and Dynamics}
+The charging task is formulated as a finite-horizon control problem. Each
+episode covers one day, contains $N$ EVs, and advances at discrete decision
+times $t=0,\ldots,H-1$. At each time, the policy observes the system and
+vehicle states and selects a normalized charging request. The observation is
+\begin{equation}
+s_t =
+\left[
+\ell_t^{\mathrm{base}},\ g_t,\ \hat v_t^{\mathrm{base}},\
+\left\{z_{i,t},\,\rho_{i,t},\,\delta_{i,t},\,\bar p_i\right\}_{i=1}^{N}
+\right],
+\label{eq:state}
+\end{equation}
+where $\ell_t^{\mathrm{base}}\in[0,0.8]$ is the assumed profile-derived
+base-loading proxy, $g_t\in[0,1]$ is normalized PV output, and
+$\hat v_t^{\mathrm{base}}$ is the no-EV proxy-voltage estimate. The redundant
+loading feature has been removed; the observation dimension is $3+4N=43$ for
+the ten-EV experiment. All observation quantities are pre-action values at time
+$t$. The feature definitions and scaling are summarized in
+Table~\ref{tab:features}. The five-minute decision interval is
+$\Delta t=5/60$ h.
+
+\begin{table*}[t]
+\centering
+\caption{A2C Observation Features}
+\label{tab:features}
+\small
+\begin{fittable}
+\begin{tabular}{p{0.16\textwidth}p{0.13\textwidth}p{0.08\textwidth}p{0.25\textwidth}p{0.12\textwidth}p{0.15\textwidth}}
+\toprule
+Feature & Units & Index & Source & Phase & Normalized \\
+\midrule
+$\ell_t^{\mathrm{base}}$ & p.u. & $t$ & Scaled average of three local hourly load profiles & Pre-action & Yes; $[0,0.8]$ \\
+$g_t$ & Fraction & $t$ & Local hourly PV profile, held for 12 steps & Pre-action & Yes; $[0,1]$ \\
+$\hat v_t^{\mathrm{base}}$ & p.u. & $t$ & Analytical proxy with zero EV dispatch & Pre-action & No; p.u. value \\
+$z_{i,t}$ & Binary & $t$ & Synthetic EV arrival/departure state & Pre-action & Yes; $\{0,1\}$ \\
+$\rho_{i,t}$ & Fraction & $t$ & Current EV energy divided by battery capacity & Pre-action & Yes; $[0,1]$ \\
+$\delta_{i,t}$ & Fraction of horizon & $t$ & Remaining steps to departure divided by $H$ & Pre-action & Yes; $[0,1]$ \\
+$\bar p_i$ & Fraction & Static & Charger rating divided by $22$ kW & Pre-action & Yes; $[0.3,1]$ \\
+\bottomrule
+\end{tabular}
+\end{fittable}
+\end{table*}
+
+For EV $i$, $z_{i,t}\in\{0,1\}$ indicates connection,
+$\rho_{i,t}\in[0,1]$ is its state-of-charge fraction, $\delta_{i,t}\in[0,1]$
+is remaining time to departure divided by $H$, and
+$\bar p_i=\bar P_i/(22~\mathrm{kW})$ is normalized charger rating, with
+$\bar p_i\in\{0.3,0.5,1\}$.
+
+The observation combines common profile conditions with the connection,
+energy, deadline, and charger information of each EV. The policy action is
+$\boldsymbol u_t\in[0,1]^N$, where each component specifies a fraction of the
+corresponding charger's rating. This request is not necessarily the power
+delivered to the vehicle:
+\begin{equation}
+\begin{aligned}
+\tilde p_{i,t}&=z_{i,t}u_{i,t}\bar P_i,\\
+0&\leq\tilde p_{i,t}\leq\bar P_i,
+\end{aligned}
+\label{eq:action}
+\end{equation}
+where $\bar P_i$ is the charger's maximum power in kW. The heuristic filter
+maps this request to dispatched power $p_{i,t}$; in general
+$p_{i,t}\ne\tilde p_{i,t}$. The energy transition uses dispatched power:
+\begin{equation}
+E_{i,t+1}=\min\left(E_i^{\max},
+E_{i,t}+\eta p_{i,t}\Delta t\right),
+\label{eq:soc}
+\end{equation}
+where $\Delta t=5/60$ h and $\eta=1$ (charging efficiency is assumed to be
+100\%). Thus, $p_{i,t}\Delta t$ has units of kWh.
+
+\subsection{Analytical Loading and Voltage Proxy}
+The profile inputs provide time-varying context for the control problem but
+do not define a feeder model. The three hourly load series and one
+hourly PV series are taken from the DSS-Gymnasium
+\texttt{Local\_PV\_Q\_Setpoint\_Adj} example \cite{dssgym}; their first 24
+samples are bundled with this paper. The load series are averaged and scaled by
+1.25, then mapped to an assumed peak loading of
+$0.64\times1.25=0.80$ p.u.; PV output is normalized by its maximum. Each hourly
+sample is held for twelve five-minute steps, producing a 288-step episode. The
+same profile day is used in each evaluation scenario. Figure~\ref{fig:profiles}
+shows the input shapes before the environment's scaling.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.86\textwidth]{daily_profiles.pdf}
+\caption{Raw hourly load and PV inputs, independently normalized for display.
+The profile files provide temporal shape only; the environment applies the
+scaling described in the text, and the profiles do not calibrate a feeder. The
+same 24-hour profile day is used for all 30 evaluation scenarios.}
+\label{fig:profiles}
+\end{figure*}
+
+Because the profile files supply temporal shape rather than electrical
+calibration, the study uses scalar equations to estimate the effect of EV
+dispatch. The resulting quantities are proxy voltage and proxy transformer
+loading, not measurements or power-flow outputs for the IEEE 123-bus feeder.
+The post-action voltage estimate is computed analytically as
+\begin{equation}
+\begin{aligned}
+\hat v_t^{\mathrm{post}} = \operatorname{clip}\Bigl(&1.01
+-0.055(\ell_t^{\mathrm{base}}-1)+0.018g_t\\
+&-0.08\frac{\sum_i p_{i,t}}{S_{\mathrm{tr}}},\,0.82,1.18\Bigr),
+\end{aligned}
+\label{eq:voltage}
+\end{equation}
+where $S_{\mathrm{tr}}=500$ kW is an assumed transformer rating. Estimated net
+proxy transformer loading is
+\begin{equation}
+\hat\ell_t^{\,\mathrm{tr}}=
+\max(0,\ell_t^{\mathrm{base}}-0.35g_t)
++\frac{\sum_i p_{i,t}}{S_{\mathrm{tr}}}.
+\label{eq:loading}
+\end{equation}
+The observation voltage $\hat v_t^{\mathrm{base}}$ uses the same expression with
+zero EV dispatch. Equations~\eqref{eq:voltage}--\eqref{eq:loading} complete the
+analytical environment used in this experiment; they do not represent feeder
+topology or replace multiphase AC power flow.
+
+\subsection{Reward}
+The reward balances delivered energy against proxy constraint indicators and
+a small charging-power penalty. The implemented per-step reward is
+\begin{align}
+r_t={}&-0.001P_t^{\mathrm{EV}}
+-5\max\left(0,\frac{P_t^{\mathrm{EV}}}{S_{\mathrm{tr}}}-0.8\right)\nonumber\\
+&-10I_t^v-10I_t^{\mathrm{tr}}\nonumber\\
+&-2U_t+3S_t,
+\label{eq:reward}
+\end{align}
+where $P_t^{\mathrm{EV}}=\sum_i p_{i,t}$, $I_t^v$ and $I_t^{\mathrm{tr}}$ indicate
+proxy violations defined by
+\begin{equation}
+\begin{aligned}
+I_t^v&=\mathbf{1}\{\hat v_t^{\mathrm{post}}<0.95
+\ \text{or}\ \hat v_t^{\mathrm{post}}>1.05\},\\
+I_t^{\mathrm{tr}}&=\mathbf{1}\{\hat\ell_t^{\,\mathrm{tr}}>1\}.
+\end{aligned}
+\end{equation}
+The service terms are evaluated when EVs depart. For each vehicle whose
+departure is scored at step $t$, let
+$s_{i,t}=\operatorname{clip}((E_{i,t}-E_{i,0})/E_i^{\mathrm{req}},0,1)$.
+Then $S_t=\sum_i s_{i,t}$ and $U_t=\sum_i(1-s_{i,t})$, where the sums include
+only those departing EVs. These are sums of per-EV fractions, not cohort
+averages. No dense energy-progress term is included, so the service reward is
+delayed until departure. The $\max(\cdot)$ term penalizes EV charging above
+$0.8S_{\mathrm{tr}}$ and does not include base loading. There is no
+time-varying tariff; the small power term is an energy-use proxy, not a market
+cost.
+
+\subsection{Heuristic Action Filter}
+A heuristic filter maps the policy request to delivered power. The filter
+first enforces charger connection and remaining battery capacity:
+\begin{equation}
+\begin{aligned}
+\tilde p_{i,t}&=z_{i,t}\operatorname{clip}(u_{i,t},0,1)\bar P_i,\\
+p_{i,t}^{\mathrm{cap}}&=
+\min\left(\tilde p_{i,t},
+\frac{\max(E_i^{\max}-E_{i,t},0)}{\Delta t}\right).
+\end{aligned}
+\label{eq:capacity-filter}
+\end{equation}
+It then scales the feasible requests to the remaining analytical transformer
+headroom:
+\begin{equation}
+\begin{aligned}
+P_{\mathrm{headroom}}
+&=\max\Bigl(0,\bigl[1-\max(0,\ell_t^{\mathrm{base}}\\
+&\qquad-0.35g_t)\bigr]S_{\mathrm{tr}}\Bigr),\\
+\alpha_{\mathrm{tr}}
+&=\min\left(1,\frac{P_{\mathrm{headroom}}}
+{\max(\sum_i p_{i,t}^{\mathrm{cap}},10^{-6})}\right),\\
+p_{i,t}^{\mathrm{tr}}
+&=\alpha_{\mathrm{tr}}p_{i,t}^{\mathrm{cap}}.
+\end{aligned}
+\label{eq:headroom}
+\end{equation}
+If the voltage estimate from $\boldsymbol p_t^{\mathrm{tr}}$ is below $0.95$ p.u.
+and the no-EV voltage is at least $0.95$ p.u., the filter applies a common
+$\alpha_v\in[0,1]$ to $\boldsymbol p_t^{\mathrm{tr}}$. It finds the largest
+feasible $\alpha_v$ by 24 bisection iterations using
+$\hat v_t^{\mathrm{post}}(\alpha_v\boldsymbol p_t^{\mathrm{tr}})\geq0.95$,
+then dispatches $p_{i,t}=\alpha_vp_{i,t}^{\mathrm{tr}}$. Otherwise
+$p_{i,t}=p_{i,t}^{\mathrm{tr}}$. If the no-EV voltage is already below the
+threshold, this rule does not repair it. The filter does not act on overvoltage,
+although overvoltage is counted by $I_t^v$. This is an implementation-specific
+heuristic, not a formal safety guarantee.
+
+\section{Experimental Design}
+\footnote{AI-assisted drafting and revision: \cite{copilot_assistance}.}
+The experimental design evaluates fixed learning configurations under
+controlled synthetic variation. The load and PV profile day is held constant,
+so scenario variation arises from the generated EV sessions. All policies
+share the same 30 evaluation scenarios and filter. The resulting comparisons
+characterize this benchmark and are not evidence of general controller
+performance.
+
+\subsection{EV Scenarios}
+Each episode contains ten synthetic EVs. For five vehicles, integer arrival steps
+are sampled uniformly from $[0,H/3)$; for the other five they are sampled from
+$[H/2,H)$. Initial state-of-charge fraction is sampled uniformly from $[0.05,0.55]$,
+requested energy uniformly from $[12,32]$ kWh, and charger rating from
+$\{6.6,11,22\}$ kW. Battery capacity is set to
+$E_i^{\mathrm{req}}/\max(0.2,1-\rho_{i,0})$, where $\rho_{i,0}$ is initial
+state-of-charge fraction, and initial energy is $E_{i,0}=\rho_{i,0}E_i^{\max}$.
+Since $\rho_{i,0}\leq0.55$, the $0.2$ floor never binds; consequently,
+$E_i^{\mathrm{req}}=(1-\rho_{i,0})E_i^{\max}$, so ``requested energy'' means
+the energy required to charge from initial state of charge to full. Departure
+offsets are integer draws from 36--95 five-minute steps, added to arrival and
+capped at $H$. The same profile day is used in every scenario; only EV draws
+vary. Evaluation seeds are 1042--1071.
+
+Thus, the experiment evaluates a controlled scenario generator, not a recorded
+fleet or public EV charging dataset.
+
+\subsection{Policies}
+The initial comparison evaluates a learned policy against four references
+with distinct diagnostic roles. Zero action provides a no-service control,
+uniform random represents unguided requests, max-rate indicates the service
+attainable by charging whenever possible, and the urgency rule provides a
+deadline-based heuristic. The policies are defined as follows:
+\begin{enumerate}
+\item \textbf{Zero action:} request no charging at any step.
+\item \textbf{Uniform random:} independently sample each EV's normalized
+      request uniformly from $[0,1]$ at every step. Its random stream is
+      initialized from the scenario seed plus 50,000.
+\item \textbf{Max-rate:} request maximum charging power whenever the EV is
+      connected; the shared action filter remains active.
+\item \textbf{Urgency rule:} for each connected EV, compute
+      $q_{i,t}=\operatorname{clip}((E_i^{\max}-E_{i,t})/
+      \max(\tau_{i,t}\Delta t,1~\mathrm{h}),0,22~\mathrm{kW})$ and request
+      $u_{i,t}=\operatorname{clip}(q_{i,t}/\bar P_i,0,1)$, where
+      $\tau_{i,t}$ is the remaining number of steps to departure. The same
+      action filter is active. This per-EV heuristic is not a measured fairness
+      objective.
+\item \textbf{A2C:} a continuous-action actor-critic policy trained with the
+      configuration in Table~\ref{tab:training}; evaluation uses
+      \texttt{predict(deterministic=True)}.
+\end{enumerate}
+The A2C policy is the Stable-Baselines3 implementation with a multilayer
+perceptron. The same fixed thesis configuration \cite{glover2026dissertation} was independently trained with
+seeds 42--51; it was not tuned for this EV task.
+
+\begin{table*}[t]
+\centering
+\caption{Reference Policies: Purpose, Information, Randomness, and Filtering}
+\label{tab:baselines}
+\small
+\begin{fittable}
+\begin{tabular}{p{0.14\textwidth}p{0.25\textwidth}p{0.22\textwidth}p{0.18\textwidth}p{0.10\textwidth}}
+\toprule
+Policy & Objective or diagnostic question & Policy information & Stochasticity & Filtered \\
+\midrule
+Zero action & Negative control; no-charge lower reference & None & Deterministic & Yes \\
+Uniform random & Non-operational reference for unguided requests & None; independent normalized request per EV and step & Stochastic; scenario-seeded & Yes \\
+Max-rate & Service-oriented high-charge reference; not cost-neutral & EV connection state & Deterministic & Yes \\
+Urgency rule & Deadline-based scheduling reference, not a fairness objective & Connection, remaining energy, departure time, charger rating & Deterministic & Yes \\
+A2C & Tests the selected learned reward-maximizing configuration & Full 43-feature observation & Stochastic in training; deterministic in evaluation & Yes \\
+\bottomrule
+\end{tabular}
+\end{fittable}
+\end{table*}
+
+The comparison is intended to diagnose the selected implementation, not to
+establish an operational ranking. In particular, uniform random is not an
+operational controller, and max-rate is service-oriented rather than
+cost-neutral because it does not account for an electricity price or charging
+cost. The information column specifies what each action rule uses; the shared
+environment and filter have access to the simulated vehicle and profile state
+for every policy.
+
+\begin{table*}[t]
+\centering
+\caption{A2C Training Configuration and Software}
+\label{tab:training}
+\begin{fittable}
+\begin{tabular}{ll@{\qquad}ll}
+\toprule
+Parameter & Value & Parameter & Value \\
+\midrule
+Policy / hidden layers & MlpPolicy / [64, 32] &
+Activation & ReLU \\
+Learning rate & 0.001 &
+Discount factor $\gamma$ & 0.95 \\
+Rollout length $n_{\mathrm{steps}}$ & 288 &
+Rollout updates & 180 \\
+Total environment steps & 51,840 &
+GAE $\lambda$ & 1.0 \\
+Entropy coefficient & 0.0 &
+Value coefficient & 0.5 \\
+Gradient-norm limit & 0.5 &
+Optimizer & RMSProp, $\alpha=0.99$ \\
+RMSProp $\epsilon$ & $10^{-5}$ &
+Advantage normalization & Off \\
+Observation/reward normalization & None &
+EV count / training seeds & 10 / 42--51 \\
+Independent trained models & 10 &
+Final model checkpoints & One per training seed \\
+Python / Stable-Baselines3 & 3.12.4 / 2.9.2 &
+PyTorch / Gymnasium & 2.13.0 / 1.4.0 \\
+NumPy / training device & 2.4.6 / CPU &
+Evaluation scenario seeds & 1042--1071 \\
+\bottomrule
+\end{tabular}
+\end{fittable}
+\end{table*}
+
+The reported configuration uses no batch-size parameter or parameter noise.
+Each of the ten models was trained for 180 rollouts (51,840 environment steps);
+episode returns were recorded and a final checkpoint was saved for each seed.
+Machine-specific runtime is omitted. Evaluation then used the same 30 scenario
+seeds for every trained model and reference policy, separating training-seed
+variation from scenario variation in the analysis below.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.98\textwidth]{policy_comparison.pdf}
+\caption{Policy results over 30 shared scenarios. Bars show means; error bars
+show 95\% percentile-bootstrap intervals. Reference-policy intervals resample
+scenarios, while A2C intervals are nested over ten training seeds and the same
+scenarios. The action panel shows deterministic normalized requests for
+connected EVs before filtering across the ten A2C models.}
+\label{fig:policy-results}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\caption{Mean policy outcomes. Bracketed ranges are 95\% percentile-bootstrap
+intervals: reference-policy intervals resample 30 scenarios, and A2C intervals
+nestedly resample ten training seeds and 30 scenarios (300 A2C evaluation
+episodes).}
+\label{tab:results}
+\small
+\begin{fittable}
+\begin{tabular}{p{0.13\textwidth}p{0.27\textwidth}p{0.29\textwidth}p{0.25\textwidth}}
+\toprule
+Policy & Mean satisfaction (\%) [95\% interval] &
+Mean return (reward points) [95\% interval] &
+Mean episode peak (kW) [95\% interval] \\
+\midrule
+Zero action & 0.00 [0.00, 0.00] & $-20.00$ [$-20.00,-20.00$] & 0.00 [0.00, 0.00] \\
+Uniform random & 86.44 [84.09, 88.79] & 21.01 [19.89, 22.15] & 37.05 [34.37, 39.71] \\
+Max-rate & 96.17 [94.37, 97.71] & 25.59 [24.74, 26.34] & 39.99 [36.43, 43.70] \\
+Urgency rule & 89.20 [87.57, 90.58] & 22.29 [21.52, 22.97] & 21.40 [19.89, 23.05] \\
+A2C & 30.45 [21.31, 41.51] & $-5.54$ [$-9.87,-0.41$] & 11.27 [7.26, 15.88] \\
+\bottomrule
+\end{tabular}
+\end{fittable}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Session-level tail and distribution metrics. Entries are means of
+episode-level values; bracketed ranges are policy-specific 95\%
+percentile-bootstrap intervals using the same resampling methods as
+Table~\ref{tab:results}.}
+\label{tab:tail}
+\small
+\begin{fittable}
+\begin{tabular}{p{0.14\textwidth}p{0.29\textwidth}p{0.28\textwidth}p{0.21\textwidth}}
+\toprule
+Policy & Mean episode session $q_{0.10}$ (\%) [95\% interval] &
+EVs $<80\%$ per episode [95\% interval] & Mean Jain index [95\% interval] \\
+\midrule
+Zero action & 0.00 [0.00, 0.00] & 10.00 [10.00, 10.00] & -- \\
+Uniform random & 60.84 [53.80, 67.99] & 2.60 [2.13, 3.07] & 0.937 [0.920, 0.953] \\
+Max-rate & 90.58 [84.84, 95.52] & 0.63 [0.37, 0.93] & 0.979 [0.966, 0.990] \\
+Urgency rule & 81.98 [77.25, 85.86] & 0.70 [0.43, 1.00] & 0.978 [0.965, 0.989] \\
+A2C & 0.14 [0.00, 0.37] & 8.07 [6.86, 9.09] & 0.459 [0.392, 0.539] \\
+\bottomrule
+\end{tabular}
+\end{fittable}
+\end{table*}
+
+\subsection{Controlled Failure-Regime Protocol}
+The second experiment retains the analytical environment and considers six
+training regimes, each with ten independent seeds (42--51) for A2C, PPO
+\cite{schulman2017ppo}, and SAC \cite{haarnoja2018sac}. The baseline is the
+original task; baseline versus dense reward is the primary comparison. The
+other regimes provide supporting boundary conditions. In the dense-reward
+regime the departure service term
+$-2+5s_i$ is replaced by $-2$ at departure plus $5$ times each increment in
+delivered-energy satisfaction. Other reward terms and physical transitions
+are unchanged. For the same complete trajectory the undiscounted return is
+identical, but the discounted objectives generally differ.
+
+The short- and long-deadline regimes respectively halve or double each
+baseline session's already day-truncated connection duration, with a minimum
+of one step and a maximum at the end of the day. The hidden-deadline regime
+zeros all remaining-departure-time observation features; the environment
+and its action filter still use the true session state. The tight-headroom
+regime lowers the analytical transformer threshold from 1.0 to 0.8 p.u.;
+this is an assumed stress condition, not an equipment rating. In the
+late-arrival shift, baseline-trained policies are evaluated without adaptation
+on sessions arriving uniformly from steps 192--228 with independently drawn
+36--95 step durations, again truncated at the day boundary. This is a
+test-time distribution shift, not online non-stationary training.
+
+Each model receives 51,840 environment steps and the same [64, 32] ReLU
+network sizes. A2C uses Table~\ref{tab:training}; PPO uses learning rate
+0.0003, 288-step rollouts, 72-step minibatches, four epochs,
+$\gamma=0.95$, GAE parameter 0.95 and clipping 0.2. SAC uses learning rate
+0.0003, $\gamma=0.95$, a 100,000-transition replay buffer, 288 warm-up steps,
+batch size 128, and one gradient update per eight environment steps. Remaining
+settings, including SAC's automatic entropy coefficient, are Stable-Baselines3
+defaults. SAC therefore optimizes an entropy-regularized objective during
+training, although evaluation actions are deterministic. Equal environment
+steps do not imply equal gradient updates, computation, objectives, or
+tuning; each algorithm uses one configuration. DQN is not included because
+the task has continuous per-EV actions.
+
+Every model is evaluated deterministically on 30 shared scenario seeds
+(1042--1071), including the shift for baseline-trained models. Maximum
+charging is evaluated on the same scenarios as a service-oriented reference,
+not an optimal policy. We report satisfaction, mean requested action for
+connected vehicles, the fraction of these requests at most 0.01, and
+filter-activation and post-dispatch violation steps. Action statistics are
+computed within each episode and then averaged across episodes. For
+post-dispatch violations, transformer excess must exceed the assumed limit
+by more than $10^{-8}$ p.u.;
+the same tolerance is used for the training penalty to prevent numerical
+roundoff at the threshold from producing a ten-point penalty. Proxy-voltage
+violations retain the original indicator. For the reward
+intervention, paired differences resample the ten training-seed and 30 shared
+scenario indices independently, using 10,000 two-way percentile-bootstrap
+replicates with seed 20261203. These comparisons describe this configuration
+and synthetic scenario generator, not a population-wide algorithm ranking.
+
+\subsection{Reward-Timing and Constraint Diagnostics}
+To investigate the observed interaction, ten additional SAC models are trained
+for each reward regime with a fixed entropy coefficient of 0.01. All other
+training settings, steps, seed labels, and evaluation scenarios match the
+automatic SAC runs. Since entropy also affects exploration and optimization,
+this intervention changes the training configuration rather than isolating
+one cause. Paired seed-label and scenario-bootstrap intervals use
+10,000 two-way resamples and seed 20261204. A deterministic half-rate policy
+provides a simple additional service reference.
+
+The study also trains a matched $2\times2$ SAC experiment: delayed versus dense
+reward, crossed with entropy over all ten action dimensions versus only
+currently connected EV dimensions. In all four cells the coefficient is fixed
+at 0.145, close to the final automatic coefficient; the actor architecture,
+seed labels, training steps, and other settings are unchanged. The connection
+mask changes the log-probability sum in both the actor loss and soft critic
+target, not the action space or environment. Comparing the full-entropy
+0.145 runs with the fixed-0.01 runs further varies the coefficient while
+retaining full-action entropy. Each cell has ten trained models. These
+interventions can affect shared network parameters, exploration, and critic
+learning as well as the entropy term.
+
+For all three algorithms we bin deterministic pre-filter requests to connected
+EVs into 20 equal bins, normalize within each episode, and average over the
+300 episodes per algorithm and reward regime. The learning curves average
+15-episode rolling returns over the ten training seeds; these are stochastic
+training episodes, not held-out deterministic evaluations. At steps
+0, 12, \ldots, 276 of each evaluation episode, A2C and PPO predicted values
+are compared with realized discounted reward-to-go through the end of that
+episode. This comparison is descriptive: the critics were trained under
+stochastic policies, and time-limit truncations are handled differently during
+training. It is not a direct estimate of critic error. For SAC, one stochastic
+policy action per sampled state estimates joint entropy in SB3's internal
+ten-dimensional $[-1,1]$ action coordinates. The entropy objective includes
+action dimensions for disconnected EVs, whose actions have no charging
+effect. This entropy estimate and the final coefficient do not by themselves
+establish why a policy was learned.
+
+Each SAC checkpoint is also evaluated stochastically twice for every
+training-seed/scenario pair, with matched pseudorandom noise seeds across
+conditions. These runs compare stochastic and deterministic execution of the
+same weights; they do not replay or isolate exploration during training.
+At steps 0, 12, \ldots, 276 of each stochastic trajectory, the minimum
+online twin-critic value for the sampled action is compared with that
+trajectory's discounted soft return. The return adds
+$-\alpha\log\pi(a_{t+1}\mid s_{t+1})$ from the next action onward and uses
+either zero continuation or a sampled target-critic soft value at the
+time-limit observation. The latter reflects time-limit bootstrapping but is
+not independent of the learned critic. A single trajectory is a noisy target,
+partial observability remains, and neither discrepancy is an unbiased
+estimate of critic error. Comparisons resample training seeds and scenarios
+10,000 times with seed 20261205, after averaging the two fixed noise
+replicates per pair; intervals are conditional on those sampled streams.
+
+In addition to the separately trained 0.8 p.u. headroom regime, an
+evaluation-only severe-headroom test lowers the threshold to 0.7 p.u. for
+the 0.8-trained checkpoints and max-rate on the same 30 scenarios. It records
+filter activations, no-EV baseline and post-dispatch transformer violations,
+and the associated $-10$-point-per-step transformer penalty. Neither threshold
+is a verified equipment rating; in particular, a baseline already exceeding
+the limit cannot be repaired by nonnegative EV charging.
+
+\subsection{Metrics}
+For EV $i$, satisfaction is delivered energy divided by requested energy, capped
+at one. Episode satisfaction is the mean of the ten EV fractions. We report the
+mean episode-level 10th-percentile session satisfaction, the mean number of EVs
+below 80\% satisfaction per episode, and mean episode-level Jain index. Jain's
+index is undefined when all EVs receive zero energy. Episode return is the sum
+of reward points; peak dispatch is the largest aggregate charging power in kW.
+Violation and filter-activation counts are per episode.
+
+Uncertainty is summarized with 95\% percentile-bootstrap intervals using 20,000
+resamples. For each reference policy, resampling is over the 30 scenario seeds.
+For A2C, the nested procedure first resamples the ten training seeds and then,
+within each selected seed, resamples the 30 shared scenarios. Paired policy
+differences retain the matched scenario seeds and use the same training-seed
+resampling for A2C. The bootstrap random seed is 20260624. Accordingly, reference
+intervals describe scenario variation, whereas A2C intervals include both
+training-seed and scenario variation; none should be interpreted as a
+parametric confidence interval.
+
+\section{Results}
+\footnote{AI-assisted drafting and revision: \cite{copilot_assistance}.}
+\subsection{Reward Timing across Algorithms}
+Under the baseline task, A2C, PPO and SAC achieve \FailureBaselineA\%, \FailureBaselineP\% and
+\FailureBaselineS\% mean satisfaction, respectively, compared with
+\FailureBaselineMax\% for max-rate. The A2C seed means range from
+\FailureBaselineARange\%; each seed mean averages the same 30 scenarios.
+The benchmark uses ten trained models per learning algorithm and regime,
+not 300 independently trained models.
+
+The dense-minus-delayed satisfaction differences are
+\FailureRewardADelta\ percentage points for A2C
+[\FailureRewardALow, \FailureRewardAHigh], \FailureRewardPDelta\ for PPO
+[\FailureRewardPLow, \FailureRewardPHigh], and \FailureRewardSDelta\ for SAC
+[\FailureRewardSLow, \FailureRewardSHigh]. Brackets denote 95\% paired
+two-way bootstrap intervals. Figure~\ref{fig:failure-reward} shows the
+individual seed means; matched seed labels help organize the comparison but
+do not make different algorithms or optimization trajectories identical.
+For A2C, the mean requested action for connected EVs is
+\FailureBaselineAMeanAction\ with delayed feedback and
+\FailureDenseAMeanAction\ with dense feedback; the proportions at or below
+0.01 are \FailureBaselineANearZero\% and \FailureDenseANearZero\%.
+These action statistics describe the behavior associated with the service
+shortfall.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{failure_reward_comparison.pdf}
+\caption{Reward-timing intervention: each line joins one training-seed
+label's mean satisfaction across the same 30 scenarios. Dense and delayed
+training optimize different discounted objectives, despite agreeing on the
+undiscounted return of any complete fixed trajectory.}
+\label{fig:failure-reward}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.98\textwidth]{reward_action_histograms.pdf}\\
+\includegraphics[width=0.98\textwidth]{reward_learning_curves.pdf}
+\caption{Reward-timing diagnostics. Top: episode-normalized distributions
+of deterministic pre-filter requests for connected EVs across ten models
+and 30 scenarios per condition. Bottom: 15-episode rolling means of stochastic
+training returns, averaged across ten independent training seeds; curves do
+not establish convergence. Each algorithm uses its stated training settings.}
+\label{fig:reward-diagnostics}
+\end{figure*}
+
+\subsection{Action and Value Behavior}
+The action distributions and learning curves for both reward timings are
+presented in Fig.~\ref{fig:reward-diagnostics}. The fraction of connected-EV requests below
+0.05 falls from \DiagDelayedALowAction\% to \DiagDenseALowAction\% for A2C
+and from \DiagDelayedPLowAction\% to \DiagDensePLowAction\% for PPO.
+Automatic SAC requests between 0.45 and 0.55 account for
+\DiagDelayedSMidAction\% of delayed-reward requests and
+\DiagDenseSMidAction\% of dense-reward requests. On the baseline task,
+the constant half-rate reference attains \DiagHalfSatisfaction\% satisfaction,
+close to SAC's \FailureBaselineS\%. Thus the small SAC service difference
+coexists with an already effective, near-half-rate delayed policy; action
+distributions do not imply that individual SAC requests are constant under
+dense feedback.
+
+For A2C, mean predicted value minus realized deterministic return-to-go is
+\DiagDelayedABias\ points with delayed and \DiagDenseABias\ with dense
+feedback; the corresponding mean absolute gaps are \DiagDelayedAAbsGap\
+and \DiagDenseAAbsGap. For PPO these signed gaps are \DiagDelayedPBias\
+and \DiagDensePBias, and absolute gaps are \DiagDelayedPAbsGap\ and
+\DiagDensePAbsGap. The gaps do not uniformly shrink with dense feedback and,
+given the policy and truncation mismatch, cannot establish that critic
+accuracy or gradient variance caused the satisfaction differences.
+
+Automatic SAC's mean final entropy coefficient is approximately
+\DiagDelayedSAlpha\ under delayed and \DiagDenseSAlpha\ under dense feedback.
+Its sampled joint entropies are \DiagDelayedSEntropy\ and
+\DiagDenseSEntropy\ nats, close to the $10\log 2\approx6.93$ maximum for a
+distribution supported on $[-1,1]^{10}$. Only about
+\DiagDelayedSConnected\ of the ten EVs are connected at a sampled state on
+average. With fixed coefficient 0.01, satisfaction is
+\DiagDelayedFixedSatisfaction\% delayed and \DiagDenseFixedSatisfaction\%
+dense; the dense-minus-delayed difference is \DiagTimingDelta\ percentage
+points [\DiagTimingLow, \DiagTimingHigh], versus \FailureRewardSDelta\
+[\FailureRewardSLow, \FailureRewardSHigh] under automatic entropy.
+The difference between these timing effects is \DiagInteractionDelta\
+points [\DiagInteractionLow, \DiagInteractionHigh]. Fixed-minus-automatic
+differences are \DiagFixedDelayedDelta\ [\DiagFixedDelayedLow,
+\DiagFixedDelayedHigh] under delayed and \DiagFixedDenseDelta\
+[\DiagFixedDenseLow, \DiagFixedDenseHigh] under dense feedback.
+All brackets are paired two-way bootstrap intervals. The intervention supports
+an interaction with entropy configuration, but changing entropy can also
+alter exploration and optimization; it does not prove a unique causal pathway.
+
+\subsection{SAC Entropy, Execution, and Critic Audits}
+Holding the entropy coefficient fixed at 0.145, the full-action
+dense-minus-delayed difference is \MechFullDenseMinusDelayedDelta\ points
+[\MechFullDenseMinusDelayedLow, \MechFullDenseMinusDelayedHigh]; with
+connected-only entropy it is \MechConnectedDenseMinusDelayedDelta\
+[\MechConnectedDenseMinusDelayedLow, \MechConnectedDenseMinusDelayedHigh].
+The connected-minus-full difference in timing effects is
+\MechConnectedMinusFullTimingInteractionDelta\ points
+[\MechConnectedMinusFullTimingInteractionLow,
+\MechConnectedMinusFullTimingInteractionHigh]
+(Fig.~\ref{fig:entropy-mask}). Thus excluding disconnected actions does not
+recover a large timing benefit in this matched setting. By contrast, the
+fixed-0.01 versus fixed-0.145 full-entropy difference in timing effects is
+\MechLowMinusFullTimingInteractionDelta\ points
+[\MechLowMinusFullTimingInteractionLow, \MechLowMinusFullTimingInteractionHigh].
+This comparison changes the coefficient, not only the entropy of inactive
+actions.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{sac_entropy_mask.pdf}
+\caption{Matched SAC entropy-scope intervention at fixed coefficient 0.145.
+Each line joins the two reward-regime means over 30 scenarios for one
+training-seed label. Both conditions retain entropy regularization for
+connected vehicles.}
+\label{fig:entropy-mask}
+\end{figure}
+
+For delayed feedback, sampled connected-action entropies average
+\MechDelayedFullActiveEntropy\ nats with full and
+\MechDelayedMaskActiveEntropy\ with connected-only entropy; the
+fixed-0.01 full-action model has \MechDelayedLowActiveEntropy\ nats.
+Approximately two vehicles are connected at a sampled state. The continuing
+high-entropy behavior of connected actions, together with the small masking
+effect, is consistent with regularization of useful actions playing a role.
+It does not establish a unique causal path: the mask also changes the
+critic target and the shared actor's optimization.
+
+Table~\ref{tab:sac-execution} compares execution modes. For automatic SAC,
+stochastic-minus-deterministic satisfaction is
+\MechAutoBaselineStochasticMinusDeterministicDelta\ points
+[\MechAutoBaselineStochasticMinusDeterministicLow,
+\MechAutoBaselineStochasticMinusDeterministicHigh] with delayed and
+\MechAutoDenseRewardStochasticMinusDeterministicDelta\
+[\MechAutoDenseRewardStochasticMinusDeterministicLow,
+\MechAutoDenseRewardStochasticMinusDeterministicHigh] with dense feedback.
+Sampling the final policy at evaluation therefore changes service little
+in these conditions; this does not rule out an effect of exploration on
+training.
+
+\begin{table}[H]
+\centering
+\caption{SAC mean satisfaction (\%). Deterministic results use 30 scenarios
+per model; stochastic results average two fixed noise streams per
+model/scenario. Each setting and reward regime uses ten training seeds.
+The automatic coefficient changes during training; the others are fixed.}
+\label{tab:sac-execution}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{3pt}
+\input{sac_mechanism_table.tex}
+\endgroup
+\end{table}
+
+With sampled target-critic continuation, mean online-minimum-Q minus soft
+return is \MechDelayedAutoQBootBias\ and \MechDenseAutoQBootBias\ points
+for automatic SAC under delayed and dense feedback. The corresponding gaps
+are \MechDelayedFullQBootBias\ and \MechDenseFullQBootBias\ for fixed
+0.145 full entropy, and \MechDelayedMaskQBootBias\ and
+\MechDenseMaskQBootBias\ for fixed 0.145 connected entropy. With zero
+continuation the automatic gaps are \MechDelayedAutoQFiniteBias\ and
+\MechDenseAutoQFiniteBias. These discrepancies show that the learned critics
+and sampled returns need not agree, but their different signs and magnitudes
+do not map uniquely to the similarly small timing effects. Sampled returns,
+time-limit continuation, and changing entropy coefficients limit interpretation;
+the audit does not establish whether critic learning caused the response.
+
+\subsection{Reference Policies and Boundary Conditions}
+The initial reference-policy comparison provides context for the timing result.
+Across the 30 scenarios, A2C mean satisfaction is 30.45\%, compared with
+96.17\% for max-rate, 89.20\% for urgency and 86.44\% for uniform random
+(Table~\ref{tab:results} and Fig.~\ref{fig:policy-results}). The A2C mean
+episode 10th-percentile satisfaction is 0.14\%, with 8.07 of ten EVs below
+80\% satisfaction (Table~\ref{tab:tail}). No filter activations or proxy
+violations occurred in those 420 policy episodes, so they do not establish
+constraint-handling performance.
+
+Table~\ref{tab:failure-regimes} gives the separately trained boundary
+conditions and the evaluation-only arrival shift. The short-deadline
+max-rate reference reaches \FailureShortMax\% satisfaction, against
+\FailureBaselineMax\% under the original deadlines; part of the service
+shortfall therefore reflects limited charging opportunity. The late-arrival
+reference reaches \FailureShiftMax\%; this synthetic shift is not an
+independently measured fleet. These variants do not cross each condition
+with both reward timings and cannot establish how timing effects change
+under those conditions.
+
+\begin{table}[H]
+\centering
+\caption{Supporting boundary conditions: mean satisfaction (\%) over 30
+shared scenarios. Learning-policy entries average ten training-seed means;
+max-rate is a single deterministic reference. The late-arrival shift evaluates
+baseline-trained checkpoints without retraining.}
+\label{tab:failure-regimes}
+\footnotesize
+\begingroup
+\setlength{\tabcolsep}{3pt}
+\input{failure_table.tex}
+\endgroup
+\end{table}
+
+In the tight-headroom regime, max-rate activates the filter for
+\FailureTightMaxFilter\ steps per episode on average; A2C, PPO and SAC
+activate it for \FailureTightAFilter, \FailureTightPFilter\ and
+\FailureTightSFilter\ steps, respectively. Their respective post-dispatch
+unsafe counts are \FailureTightAUnsafe, \FailureTightPUnsafe\ and
+\FailureTightSUnsafe\ steps. These are counts under assumed scalar proxies
+and the stated numerical tolerance, not measured feeder violations or a
+safety guarantee. In the 0.7 p.u. test, the no-EV baseline exceeds the
+threshold for \DiagStressMaxBaselineUnsafe\ steps per episode. Max-rate,
+A2C, PPO and SAC have \DiagStressMaxUnsafe, \DiagStressAUnsafe,
+\DiagStressPUnsafe\ and \DiagStressSUnsafe\ post-dispatch transformer
+violations, respectively, and each incurs a mean transformer penalty of
+\DiagStressMaxPenalty\ points per episode. Their filter activations average
+\DiagStressMaxFilter, \DiagStressAFilter, \DiagStressPFilter, and
+\DiagStressSFilter\ steps. These violations occur in an already-infeasible
+baseline and cannot be attributed to EV-induced loading. The late-arrival and
+0.7 p.u. results are evaluation-only shifts; other regimes are separately
+trained.
+
+\subsection{A Discounting Example}
+The departure reward assigns a marginal service value of five points per
+unit of delivered-energy satisfaction, while charging power is penalized
+immediately. Consider one additional five-minute 6 kW charge for a session
+requesting 20 kWh, with no later saturation, peak penalty, constraint
+violation, or change in the other actions. The increment is 0.5 kWh, or
+0.025 satisfaction, so it increases departure reward by 0.125 points and
+costs 0.006 points immediately. If departure is $k$ steps later, its
+discounted marginal contribution under $\gamma=0.95$ is
+\begin{equation}
+\Delta G=-0.006+0.125(0.95)^k.
+\label{eq:marginal-discount}
+\end{equation}
+This gives approximately $+0.0137$ at $k=36$ and $-0.0050$ at $k=95$.
+Under dense service feedback the same increment's service term is instead
+credited immediately. The example demonstrates a specific incentive created
+by the implemented objective; it does not prove that discounting alone caused
+the observed learned policies or describe every session and trajectory.
+
+\section{Discussion}
+\footnote{AI-assisted drafting and revision: \cite{copilot_assistance}.}
+The results indicate that reward timing interacts with the selected algorithm
+and training configuration. Near-zero requests fall as service improves for A2C and PPO,
+whereas automatic SAC's delayed policy requests approximately half rate and
+already approaches the service of the half-rate reference. Its sampled
+stochastic-policy entropy on evaluation states is near the joint action-space maximum, including
+dimensions for disconnected EVs. In matched fixed-coefficient runs, lowering
+the coefficient changes the timing effect substantially, whereas excluding
+disconnected dimensions at coefficient 0.145 does not recover a large effect.
+Connected-action entropy remains high in both 0.145 conditions. The pattern
+is consistent with a role for entropy on useful actions, not simply entropy
+on unused outputs. It does not separate regularization, training exploration,
+critic learning, or shared-network effects.
+
+Stochastic execution of the saved automatic SAC policy changes service little
+relative to deterministic execution; this tests evaluation noise, not the
+effect of exploration during training. Automatic SAC also has positive
+soft-return discrepancies in both reward regimes, but the fixed-coefficient
+critics have different discrepancies while their timing effects remain
+small. These audits make neither a policy-matched unbiased critic-error
+measurement nor a causal test of value learning.
+
+Equation~\eqref{eq:marginal-discount} exhibits a discounting-related incentive.
+Because the reward-timing intervention also changes the discounted objective,
+it does not isolate delayed credit assignment from all other effects. The
+A2C/PPO value-to-return differences are descriptive, not policy-matched estimates
+of critic error, and gradient variance was not measured. The study does not
+independently vary the discount factor or establish convergence. The initial
+A2C comparison and urgency/maximum-rate references likewise diagnose this
+particular reward, scenario generator, and benchmark rather than establish a
+general algorithm ranking.
+
+The constraint results further restrict the interpretation of the study.
+No proxy violations or filter activations occurred in the original 420 policy
+episodes. The base-loading proxy
+peaks at 0.80 p.u. by construction, and the assumed 500 kW rating and evaluated
+charging schedules leave these scenarios unconstrained. The experiment
+therefore provides no evidence about filter behavior when its checks bind;
+the separate tight-headroom regime supplies an artificial stress test. The
+more severe evaluation-only test exercises the penalty but has an infeasible
+no-EV baseline and therefore does not show that the filter can restore
+feasibility. More fundamentally, the voltage and loading equations, rating, and profile mapping
+are uncalibrated scalar assumptions. The benchmark omits feeder topology,
+phase imbalance, line limits, reactive power, tariffs, vehicle-to-grid
+operation, and communication failures; its proxy quantities should not be read
+as physical network measurements.
+
+Finally, the urgency rule is a deadline-based heuristic, not a fairness
+objective. Jain's index and lower-tail satisfaction are reported to describe
+the distribution of delivered service, with the index undefined for zero
+action because no energy is delivered. Since the stressed constraints are
+uncalibrated proxies and the vehicle sessions are synthetic, these results should not guide
+deployment or be presented as safety validation. Future evaluations using
+measured sessions would also require appropriate consent, data minimization,
+and privacy safeguards.
+
+\section{Conclusion and Future Work}
+\footnote{AI-assisted drafting and revision: \cite{copilot_assistance}.}
+This work examined the interaction between service-reward timing and
+reinforcement learning algorithms in a synthetic EV-charging benchmark.
+Dense rather than departure-timed service feedback increases mean satisfaction by \FailureRewardADelta\
+percentage points for A2C and \FailureRewardPDelta\ for PPO, but by only
+\FailureRewardSDelta\ for automatic-entropy SAC. A fixed-entropy SAC
+coefficient of 0.01 yields a \DiagTimingDelta-point difference; at 0.145 the
+full- and connected-entropy timing differences remain small. Action,
+stochastic-execution and soft-critic diagnostics constrain interpretation
+but do not identify a unique cause. The assumed
+headroom tests activate the filter and, under an infeasible no-EV baseline,
+exercise transformer penalties. These findings do not establish safe
+operation on a distribution feeder or a general algorithm ranking.
+
+Further evaluation can extend the analysis in stages. Longer training runs
+evaluated against a prespecified convergence criterion and
+independent discount-factor and reward-scaling tests would probe the proposed
+mechanism further. Larger stress suites could vary fleet size and arrival
+clustering, with least-laxity and optimization-based schedules included as
+stronger service references. Finally, physical
+conclusions require calibrated network parameters and OpenDSS power-flow
+evaluation, while externally validated EV-session distributions would extend
+the scenario evidence beyond the synthetic fleet.
+
+\section*{Data and Code Availability}
+The article package bundles the 24-hour load and PV input samples, synthetic
+EV-session outcomes, episode-level policy metrics, policy summaries, paired
+policy differences, deterministic A2C action samples from ten training seeds,
+training episode returns, and their learning-curve summary. Figures can be
+regenerated from these bundled data with the script under \texttt{}.
+The controlled suite additionally supplies episode metrics, action histograms,
+learning histories, value/return and entropy diagnostics, fixed-entropy and
+connected-entropy SAC checkpoints, stochastic audits, stress-test records,
+and paired reward-intervention differences;
+its figures and tables are regenerated from the staged runs by the benchmark
+packaging scripts.
+The load and PV files provide temporal profile shapes and are distributed with
+the public DSS-Gymnasium example repository \cite{dssgym}; they do not calibrate
+an IEEE 123-bus or other feeder model. EV arrivals, initial state of charge,
+requested energies, and charger ratings are synthetic. Proxy voltage and
+transformer loading are not power-flow outputs.
+
+The controlled suite's source, checkpoints, training histories, evaluation
+rows, and checksums are staged together with the original experiment in a local
+benchmark archive. It is not a public release. The profile provenance and
+redistribution terms and a license for the project code must be resolved
+before publication. The training used Python 3.12.4, NumPy 2.4.6,
+Stable-Baselines3 2.9.2, PyTorch 2.13.0, and Gymnasium 1.4.0 on CPU.
+Numerical reproducibility across environments is not guaranteed.
+
+\section*{Conflict of Interest}
+Hemanth Manchabale Papachappa and Aniruddha Ganguly declare no conflicts of
+interest in relation to this work.
+
+\section*{Acknowledgment}
+GitHub Copilot was used to assist with drafting and revising the manuscript text in the Abstract, Introduction, Related Work, EV Charging Problem Formulation, Experimental Design, Results, Discussion, and Conclusion and Future Work sections \cite{copilot_assistance}. AI assistance was also used in developing analysis and implementation code. The authors must confirm the complete scope of AI use and review all content before submission.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\begin{IEEEbiographynophoto}{Hemanth Manchabale Papachappa}
+Author biography to be supplied and verified before submission.
+\end{IEEEbiographynophoto}
+\begin{IEEEbiographynophoto}{Aniruddha Ganguly}
+Author biography to be supplied and verified before submission.
+\end{IEEEbiographynophoto}
+\EOD
+\end{document}

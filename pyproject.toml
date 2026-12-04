@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "safe-grid-rl"
+version = "0.1.0"
+description = "Reproducible volt-VAR control implementation derived from DGlover's dissertation"
+requires-python = ">=3.10"
+dependencies = [
+  "gymnasium>=0.29",
+  "numpy>=1.24",
+  "pandas>=2.0",
+  "matplotlib>=3.7",
+  "scikit-learn>=1.3",
+  "torch>=2.1",
+  "stable-baselines3>=2.3",
+]
+
+[project.optional-dependencies]
+opendss = ["opendssdirect.py>=0.9.4"]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+include = ["safe_grid_rl*"]

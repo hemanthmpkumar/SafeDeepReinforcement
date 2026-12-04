@@ -1,0 +1,798 @@
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage[margin=0.72in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{url}
+\usepackage{siunitx}
+\setlength{\tabcolsep}{3pt}
+\setlength{\floatsep}{8pt plus 1pt minus 1pt}
+\setlength{\textfloatsep}{10pt plus 1pt minus 2pt}
+\setlength{\intextsep}{8pt plus 1pt minus 1pt}
+\raggedbottom
+\input{data/result_macros.tex}
+
+\title{An OpenDSS Diagnostic Benchmark for EV Charging Under Feeder Constraints}
+\author{Hemanth Manchabale Papachappa\\
+ORCID: 0009-0007-1398-9451\\
+\texttt{hemanthmpkumar123@gmail.com}
+\and Aniruddha Ganguly\\
+\texttt{emailtoaniruddhaganguly@gmail.com}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This work presents a locally reproducible diagnostic benchmark for
+electric-vehicle (EV) charging control using the OpenDSS IEEE 123-bus feeder.
+The benchmark examines maximum-charge stress, reward-timing sensitivity, and
+constraint checks under explicitly assumed line-current limits. Filtered and
+unfiltered maximum-charge requests are compared over 50 synthetic-session
+scenarios per stress case. The heuristic filter activates
+in \StressTwentyFilterActivation\% of clustered 20-EV episodes and
+\StressTightFilterActivation\% under tightened transformer headroom, but
+pre-existing and residual violations remain. Six advantage actor--critic (A2C)
+configurations are trained with five seeds and evaluated on 50 scenarios spanning
+\RewardEvalDays\ distinct profile days. The reward-timing
+comparison gives a dense-minus-delayed mean satisfaction difference of
+\RewardEvalDelta\ percentage points, with substantial seed variation. A
+five-seed comparison evaluates A2C and PPO on clustered and uniform synthetic
+arrivals. Two further PPO variants are trained with an assumed line-current
+constraint using fixed and adaptive penalties. Without filtering, their mean
+satisfaction is \FixedPPOOffSat\% and \DualPPOOffSat\%, respectively, and
+all five adaptive multipliers reach their cap. Analysis of the discounted
+rewards establishes how their timing changes the objective. EV sessions and
+tariffs are assumed, line-current limits are hypothetical, and the results
+do not provide a formal safety guarantee or field validation.
+\end{abstract}
+
+\noindent\textbf{Index Terms---}Electric vehicle charging, OpenDSS, IEEE 123-bus
+feeder, advantage actor--critic, reactive power, vehicle-to-grid (V2G), constraint
+stress testing.
+
+\section{Introduction}
+Electric-vehicle charging introduces a flexible demand governed by vehicle
+arrivals, departure deadlines, energy requirements, and charger ratings.
+Coordinating this demand can support distribution-system operation, although
+the performance attributed to a controller depends on both its reward design
+and the electrical model used to evaluate dispatch. Reinforcement learning has
+been applied to EV scheduling under uncertain arrivals and network constraints
+\cite{Ding2020,Wan2019,Gao2021DRLGrid}. Other work explicitly coordinates EV active and
+reactive power for distribution-network services \cite{Wang2023EV}. These
+studies motivate the evaluation of charging actions through feeder power flow
+rather than solely as scalar demand additions.
+
+The present work extends the earlier analytical proxy experiment with an
+OpenDSS-based environment using the local IEEE 123-bus feeder and hourly load
+and photovoltaic (PV) profiles \cite{DuganMcDermott2011}. Dispatch is assessed
+against bus voltages and source-transformer loading. Signed active- and
+reactive-power actions permit charging, V2G discharge, and inverter
+reactive-power response. An assumed time-of-use tariff provides an economic
+signal, while a common heuristic filter scales dispatch when its power-flow
+checks identify a constraint violation.
+
+The study addresses three questions. First, under what conditions does the
+filter activate, and how do filtered and unfiltered requests compare under
+ordinary and deliberately stressed scenarios? Second, how does A2C behavior
+vary with discount factor, service-reward timing, reward scale, training
+duration, and network width? Third, how do A2C and PPO compare under
+clustered and shifted arrival patterns with the same feeder and reward?
+The purpose is diagnostic: the work introduces neither a new
+reinforcement-learning method nor a formal safety mechanism, and does not
+represent the synthetic sessions or assumed tariffs as observations.
+
+The contribution is a benchmark protocol consisting of paired maximum-charge
+stress tests, five-seed reward and configuration sensitivity, and an
+exploratory line-current task. The protocol distinguishes pre-existing no-EV
+violations from dispatch outcomes, compares a greedy power-flow-filtered policy
+with PPO, evaluates fixed-penalty and Lagrangian PPO under a hypothetical
+current threshold, and examines an arrival-pattern shift. A local archive
+collects the inputs, code, checkpoints, and results; it is not a public
+release. The experiments do not constitute external validation.
+Figure~\ref{fig:workflow} summarizes the workflow.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.97\textwidth]{figures/opendss_workflow.pdf}
+\caption{Closed-loop simulation and evaluation workflow. Feeder profiles and
+synthetic EV-session and tariff assumptions define the environment. An RL
+policy sends signed active- and reactive-power requests through the heuristic
+filter to OpenDSS; simulated state and reward return to the policy. Stress tests
+compare filtered and unfiltered requests across 50 scenario seeds per case.
+The six A2C arms use five training seeds and 50 shared scenarios. A separate
+five-seed A2C--PPO comparison uses clustered and uniform synthetic arrivals.}
+\label{fig:workflow}
+\end{figure*}
+
+\section{Related Work}
+Prior EV charging studies formulate scheduling as a sequential decision
+problem and use reinforcement learning to manage stochastic arrivals,
+charging demand, and electricity prices \cite{Ding2020,Wan2019}. The present
+work shares this sequential-control formulation but focuses on controlled
+feeder-coupled diagnostic tasks and the conditions under which a heuristic
+action filter is exercised, rather than proposing a new scheduling algorithm.
+
+DRL-based home-energy management has coordinated EV charging with
+household appliances, PV, storage, electricity costs, and transformer loading
+using real-world data \cite{Amer2023DRLHEMS}. SustainGym also provides a
+standardized suite of sustainable-energy RL tasks, including EV charging, and
+examines performance under distribution shifts
+\cite{Yeh2023SustainGym}. These studies address broader management and
+benchmarking questions; the present study instead evaluates feeder power-flow
+outcomes and deliberately stresses a simple action filter.
+
+Studies published in 2026 provide additional points of comparison: physics-informed RL for
+large-scale EV smart charging under distribution-voltage constraints
+\cite{Orfanoudakis2026Voltage}; PPO-based residential charging-price control
+using real charging sessions \cite{Pergamalis2026Pricing}; and two-stage
+multiobjective EV charging and reactive-power dispatch
+\cite{Badr2026EVReactive}. These works address scale, adaptive pricing, and
+optimization-based P/Q scheduling, respectively; the present study's PPO
+baseline is not a reproduction of these methods, and the study remains a
+small, single-feeder diagnostic.
+
+The network representation is important when charging control is coupled to
+distribution operation. Prior work has studied coordinated EV active and
+reactive power for voltage support on a modified distribution feeder
+\cite{Wang2023EV}. The present environment similarly exposes active and
+reactive controls, while adding signed active power for V2G dispatch. Its
+reactive-power capability is constrained by an inverter apparent-power model;
+it is not a claim that the synthetic fleet or selected bus connections reflect
+installed equipment. Related deep-RL voltage-control work has also evaluated
+coordinated distribution-device control on the IEEE 123-bus test feeder
+\cite{Yang2020Voltage}.
+
+Reward design has also been examined in reinforcement-learning energy
+management, including multistage rewards that incorporate intermediate and
+terminal performance \cite{Goh2022Reward}. In the present work, reward timing
+and scale are ablation factors rather than a proposed reward method.
+
+Safety methods for distribution control include constrained Markov decision
+processes and policy-optimization approaches \cite{Li2022Safe}, as well as
+control-barrier and barrier-based reinforcement-learning methods
+\cite{Cheng2019,Lee2023CBF,Wang2023SoftBarrier}. The filter used here is more
+limited. It applies a common scaling factor to active and reactive requests
+after a power-flow check, with a fallback search when the feeder baseline is
+already unsafe. It does not provide a proof of recursive feasibility or
+robust safety. The distinction is important because the local IEEE 123-bus
+feeder can violate the selected voltage limits before EV actions are applied.
+
+\section{OpenDSS Charging Environment}
+\subsection{Feeder and Profile Inputs}
+The environment uses the local IEEE 123-bus master circuit
+\texttt{IEEE123Master.dss}, solved through OpenDSSDirect
+\cite{DuganMcDermott2011}. The three local hourly
+load-profile files are averaged and normalized by their annual mean; the local
+PV profile is normalized by its annual maximum. At reset, one complete
+24-hour day is sampled uniformly from the 365 complete annual records using
+the episode seed. The load multiplier
+is applied to the feeder's load model at each hourly step, and an aggregate PV
+generator is dispatched at a fixed \SI{20.4}{\kilo\watt} nameplate in the
+reported experiments. These profiles provide temporal variation; they do not
+calibrate customer-level loads or the feeder's electrical parameters.
+The circuit uses OpenDSS snapshot mode with static regulator controls to
+compare steady-state dispatches without inventing regulator timing parameters.
+This choice does not simulate time-delayed control operations.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/daily_profiles.pdf}
+\caption{Normalized 24-hour load and PV input shapes for the first shared
+evaluation profile day. These are source-profile inputs, not feeder
+calibration or OpenDSS outputs.}
+\label{fig:profiles}
+\end{figure}
+
+For each hourly interval, the environment runs a snapshot power flow. The
+minimum and maximum energized-bus voltage magnitudes are obtained from
+OpenDSSDirect, and the active and reactive powers at the source regulator
+transformer \texttt{reg1a} are combined to form apparent loading relative to
+the \SI{5}{\mega\volt\ampere} rating specified in the local master circuit.
+The operating limits are 0.95--1.05 p.u. for bus voltage and 1.0 p.u. for
+source-transformer loading. The default task checks only these voltage and
+transformer measures. A separate exploratory task applies assumed uniform
+line-current thresholds; the local feeder files do not establish verified
+conductor or switch ampacities.
+
+\subsection{EV Sessions, Actions, and State}
+Each A2C episode comprises ten synthetic sessions and 24 hourly decisions. The
+main A2C experiments use evening arrivals sampled from hours 16--18. Session
+duration is sampled from 5--9 hours and truncated at hour 24; initial state of charge (SOC) is sampled from
+0.10--0.60, requested energy from 12--32 kWh, and maximum charging power from
+\{6.6, 11, 22\} kW. Battery capacity is chosen so that the requested energy
+corresponds to charging from initial SOC to full. These distributions are
+simulation assumptions, not measured EV-session data.
+EV connections are sampled with replacement from seven phase-specific nodes:
+37.1, 71.1, 66.3, 96.2, and phases 1--3 at bus 49.
+
+The observation contains eight global quantities (hour, normalized load
+multiplier, PV output, minimum and maximum voltage, transformer loading,
+import tariff, and export tariff) and eight quantities per EV (connection,
+SOC, remaining time, charger rating, requested energy, and a three-element
+phase indicator). The observation dimension is therefore $8+8N$. The action
+contains $2N$ normalized values:
+\begin{equation}
+\boldsymbol{a}_t =
+\left[a^P_{1,t},\ldots,a^P_{N,t},
+a^Q_{1,t},\ldots,a^Q_{N,t}\right],\qquad
+a^P_{i,t},a^Q_{i,t}\in[-1,1].
+\end{equation}
+Active power is signed: positive values charge the EV and negative values
+request V2G discharge. Each EV's reactive-power request is limited by its
+inverter apparent-power rating and active dispatch. Specifically,
+$S_i=\bar P_i/0.9$ kVA and
+$|Q_{i,t}|\leq\min(0.44S_i,\sqrt{\max(S_i^2-P_{i,t}^2,0)})$ kvar.
+Only connected vehicles can exchange power. Charging efficiency is 0.95;
+discharge energy is adjusted by the reciprocal efficiency, and SOC is bounded
+below by a 10\% reserve and above by battery capacity. With hourly step
+$\Delta t=1$ h, battery energy evolves as
+\begin{equation}
+\begin{aligned}
+E_{i,t+1}&=\operatorname{clip}\biggl(
+E_{i,t}
++0.95\max(P_{i,t},0)\Delta t\\
+&\qquad-\frac{\max(-P_{i,t},0)\Delta t}{0.95},
+0.1C_i,C_i\biggr),
+\end{aligned}
+\end{equation}
+where $C_i$ is battery capacity and $P_{i,t}$ is dispatched active power in
+kW. The action is applied to single-phase EV elements at selected feeder buses.
+
+\begin{table*}[!t]
+\centering
+\caption{OpenDSS environment observation components.}
+\label{tab:observation}
+\small
+\begin{tabular}{p{0.12\textwidth}p{0.25\textwidth}p{0.13\textwidth}p{0.31\textwidth}p{0.12\textwidth}}
+\toprule
+Scope & Feature & Units & Source and scaling & Time \\
+\midrule
+Global & Hour & Fraction of day & Current hour divided by 24 & Current \\
+Global & Load multiplier & p.u. & Annual load shape normalized by mean, times selected multiplier & Current \\
+Global & PV output & MW & PV profile times nameplate, divided by 1000 & Current \\
+Global & Min./max. voltage & p.u. & OpenDSS energized-bus voltage extrema & Current \\
+Global & Transformer loading & p.u. & Source transformer apparent power divided by 5 MVA & Current \\
+Global & Import/export tariff & USD/kWh & Assumed 24-hour tariff schedules & Current \\
+Vehicle & Connection and SOC & Binary / fraction & Session state and stored energy divided by capacity & Current \\
+Vehicle & Time to departure & Fraction of day & Remaining hours divided by 24 & Current \\
+Vehicle & Charger rating & Fraction & Maximum charger power divided by 22 kW & Static \\
+Vehicle & Requested energy & Fraction & Requested kWh divided by 40 kWh & Static \\
+Vehicle & Phase & One-hot & Sampled phase connection at selected feeder node & Static \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Tariff, Reward, and Filter}
+The hourly import tariff is an assumed time-of-use schedule of
+\$0.11--\$0.32/kWh; export compensation is assumed to be \$0.05/kWh. These
+values are explicit experimental parameters, not a utility tariff dataset.
+Import prices are \$0.11/kWh during hours 0--5, \$0.18/kWh during hours 6--14
+and 20--21, \$0.32/kWh during hours 15--19, and \$0.13/kWh during hours
+22--23.
+The delayed service reward is scored at each EV departure using its
+delivered-energy satisfaction $s_i$:
+\begin{equation}
+\begin{aligned}
+r_t^{\mathrm{service}}
+&=\sum_{i\in\mathcal{D}_t}\left[-2(1-s_i)+3s_i\right],\\
+s_i
+&=\operatorname{clip}\left(
+\frac{E_{i,t}-E_{i,0}}{E_i^{\mathrm{req}}},0,1\right),
+\end{aligned}
+\end{equation}
+where $\mathcal{D}_t$ is the set departing at time $t$. Dense-reward ablations
+replace this with
+\begin{equation}
+r_t^{\mathrm{service,dense}}=
+5\sum_{i=1}^{N}(s_{i,t+1}-s_{i,t})-2|\mathcal{D}_t|.
+\end{equation}
+For one session arriving at step $a$ and departing after step $d$, define
+$\Delta s_t=s_{t+1}-s_t$. Its initial satisfaction is zero, and no energy is
+exchanged after departure. The dense and delayed discounted service returns
+therefore differ by
+\begin{equation}
+G_{\mathrm{dense}}-G_{\mathrm{delayed}}
+=5\sum_{t=a}^{d}(\gamma^t-\gamma^d)\Delta s_t.
+\label{eq:reward-timing}
+\end{equation}
+For $\gamma=1$ the returns agree for the same trajectory, but for
+$\gamma<1$ earlier positive service increments receive greater weight.
+Discharge can make increments negative, so the difference need not be
+positive. The timing change is thus not generally objective-preserving.
+Because the filter modifies the dispatched power, the increments in
+\eqref{eq:reward-timing} depend on filtered actions, not just policy requests.
+This identity explains a possible change in incentives; it does not identify
+the cause of a learned policy's outcome.
+
+The full reward additionally subtracts 0.25 times the net tariff bill, 0.001 reward points per kvarh of
+reactive dispatch, and a penalty proportional to constraint-score deterioration
+relative to the no-EV feeder baseline. The latter avoids penalizing the policy
+for violations already present without EV dispatch. Reward scale is varied in
+one ablation. With $C_t^{\mathrm{imp}}$ and $C_t^{\mathrm{exp}}$ in dollars,
+$E_t^Q$ in kvarh, constraint score $J_t$, and reward multiplier $c_r$, the
+implemented return is
+\begin{equation}
+\begin{aligned}
+r_t&=c_r\bigl[r_t^{\mathrm{service}}
+-0.25(C_t^{\mathrm{imp}}-C_t^{\mathrm{exp}})\\
+&\qquad-0.001E_t^Q
+-100\max(0,J_t-J_t^{\mathrm{base}})
+\bigr].
+\end{aligned}
+\end{equation}
+The default score $J_t$ is the count of bus voltages outside 0.95--1.05 p.u.
+plus 100 times source-transformer loading excess above its selected per-unit
+limit. In the separate assumed-current task, it also includes 100 times the
+sum of positive per-unit line-current excesses.
+
+At each step, the filter applies connection, charger, SOC, and inverter
+limits before solving the no-EV baseline and requested dispatch. If the baseline
+is within limits but the requested dispatch is not, a 14-iteration bisection
+search finds a common scale for active and reactive power. If the baseline is
+already unsafe, the filter samples dispatch scales and retains the scale with
+the lowest measured violation score. This fallback may leave violations and
+does not guarantee safety. For all cases, the paper reports baseline,
+requested, and post-filter outcomes separately.
+
+\subsection{Scope of the Feasibility Check}
+The final power flow tests the returned dispatch against the configured
+voltage, transformer, and, when enabled, hypothetical line-current limits.
+A safe result applies only to that simulated solve and its monitored
+thresholds; it is not a certificate for the next hour, unmodeled limits, or a
+physical feeder. A safe no-EV baseline and a feasible
+intermediate bisection trial are not by themselves a guarantee of a safe
+final solve: static regulator states may change during repeated trials.
+The implementation reports the final check rather than rejecting a residual
+violation. The experiments count such outcomes separately for safe and unsafe
+no-EV baselines.
+
+\section{Experimental Design}
+\subsection{Constraint Stress Study}
+The stress study evaluates maximum-charge requests with the filter disabled
+and enabled on identically seeded scenarios. The fleet sizes are 10, 20, 30, and 40 EVs;
+10-EV cases include uniform arrival hours 0--16 and evening-clustered arrival
+hours 16--18. Each case
+uses 50 scenario seeds (2000--2049), which jointly determine annual profile day and
+synthetic sessions. These correspond to \RewardEvalDays\ distinct profile days.
+A sixth case uses 20 clustered EVs, a 1.1 load multiplier,
+and a tightened transformer limit of 0.9 p.u. This case deliberately reduces
+available headroom. The maximum-charge controller requests charging whenever
+the vehicle is connected and requests zero reactive power; the separate A2C
+study can use signed P/Q actions. The stress policy is a deliberate challenge
+signal, not a proposed operational controller. Subsequent requests and feeder
+states may differ between filtered and unfiltered runs because earlier
+dispatch changes SOC and static regulator state.
+
+The primary stress measures are the number of episodes in which the filter
+activates, mean activation steps per episode, mean requested-unsafe steps,
+mean no-EV baseline-unsafe steps, and mean post-filter violation steps. A step
+is counted once if any monitored voltage or transformer constraint is
+violated. We also report the change in the aggregate violation score from the
+no-EV baseline; negative values indicate score reduction, not a safety
+guarantee.
+
+\subsection{A2C Ablations}
+The A2C study varies one design factor at a time from the baseline. Each arm
+is trained with independent seeds 42--46 and evaluated deterministically on
+the same 50 scenario seeds (2000--2049). The baseline follows the selected
+thesis-style configuration: learning rate 0.001, $\gamma=0.95$, 24-step
+rollouts, ReLU multilayer perceptron with policy and value layers [64, 32],
+and 51,840 environment steps. The short-training arm uses 12,960 steps. Other
+arms use 51,840 steps and change one factor: $\gamma=0.80$, dense rather than
+departure-only service feedback, reward scale 0.1, or network width [32].
+The controller is an on-policy actor--critic method; its deep-learning
+lineage includes the asynchronous actor--critic work of Mnih et al.
+\cite{Mnih2016}. Training curves and one final checkpoint per arm and seed
+are retained. The original three-seed, five-scenario evaluation remains in the
+archive, but the reported comparisons use all five seeds and 50 scenarios.
+Profile days can overlap those seen during training.
+
+\begin{table}[t]
+\centering
+\caption{A2C ablation design. All unlisted settings match the baseline.}
+\label{tab:ablations}
+\small
+\begin{tabular}{p{0.25\columnwidth}p{0.67\columnwidth}}
+\toprule
+Arm & Change from baseline \\
+\midrule
+Baseline & $\gamma=0.95$, delayed service reward, scale 1.0, [64, 32], 51,840 steps \\
+Lower discount & $\gamma=0.80$ \\
+Dense service reward & Reward delivered-energy progress each step \\
+Reward scale & Multiply the full reward by 0.1 \\
+Short training & 12,960 rather than 51,840 steps \\
+Narrow network & Policy and value layers [32] \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Paired differences are calculated by arm and scenario seed, with the same
+training seed used to index each corresponding baseline. Percentile intervals
+resample training-seed and shared-scenario indices independently. With five training
+seeds and 50 scenarios, these intervals describe this limited experiment;
+they are not evidence of population-level generalization. Reward returns are
+not compared across reward-scale arms because the reward units differ.
+
+\subsection{PPO and Synthetic Arrival Shift}
+The baseline A2C configuration is compared with PPO \cite{Schulman2017PPO}, using five training
+seeds (42--46) per algorithm and 51,840 environment steps per model. The A2C
+checkpoints are shared with the ablations.
+PPO uses the same [64, 32] ReLU policy and value layers, 24-step rollouts,
+$\gamma=0.95$, learning rate 0.0003, generalized-advantage parameter 0.95,
+four optimization epochs, minibatches of 24, and clipping parameter 0.2.
+Both methods train with the same delayed reward, evening-clustered arrivals,
+and filter. They differ in optimizer and other algorithm settings, and neither
+is exhaustively tuned; equal environment steps do not imply equal computational
+cost or establish a best possible method.
+
+Each checkpoint is evaluated deterministically on 50 shared scenario seeds
+(2000--2049) for clustered arrivals and again with uniform arrivals from
+hours 0--16. The latter is a simulated change in arrival distribution, not
+measured sessions. For a given arrival pattern, the algorithms use matching
+scenario seeds; across patterns, sessions differ. This is 1,000 evaluation
+episodes from ten trained models, not 1,000 independent training runs.
+Training-seed labels index independently trained models and do not imply
+identical optimization randomness.
+
+\subsection{Hypothetical Line-Current Task}
+The local line-code files do not specify verified ampacities. For sensitivity
+analysis, the task assigns the same hypothetical limit of 600, 700, or 800 A
+to every enabled OpenDSS line element, including switches. For each line it
+uses the largest phase-current magnitude across both terminals; neutral currents
+and conductor temperature are not modeled. The line contribution to $J_t$ is
+$100\sum_{\ell}\max(I_{\ell}/I_{\mathrm{lim}}-1,0)$. These thresholds are
+exploratory stress parameters, not equipment ratings.
+
+On the same 50 clustered 10-EV scenarios, maximum charging with and without
+the filter is evaluated at all three thresholds. The five existing PPO
+checkpoints are evaluated at 700 A with and without the filter. PPO was trained
+without line-current constraints, so this is a test-time intervention, not
+training an unconstrained or constrained PPO from scratch. Greedy maximum
+charging plus the feeder filter is a simple power-flow-checked baseline; it
+is not an optimal schedule. Repeated static-control solves and filter-induced
+SOC differences can change later states between paired runs.
+
+\subsection{Line-Aware PPO and Lagrangian Baseline}
+To examine a trained constraint response separately from the test-time
+intervention, two PPO variants are trained with the assumed 700 A threshold
+and no dispatch filter. They use five seeds, 51,840 environment steps per seed, the same
+policy architecture and PPO settings as above, and the same synthetic session
+model. Let $c_t=\max(0,J_t-J_t^{\mathrm{base}})$ be the positive incremental
+constraint score, including voltage, transformer and assumed line-current
+terms. Let $r_t^0$ exclude the original fixed constraint penalty. The PPO
+training reward is $r_t^0-\lambda c_t$. The fixed-penalty variant sets
+$\lambda=100$, matching the original environment's penalty weight.
+
+The Lagrangian variant is a simple primal--dual approximation to an expected
+episode-cost target of zero, in the spirit of safe-RL Lagrangian baselines
+\cite{Ji2023SafetyGymnasium}. After each 24-hour episode it updates
+\begin{equation}
+\lambda_{k+1}
+=\operatorname{clip}\!\left(\lambda_k+0.05\sum_{t=0}^{23}c_t,\,0,\,1000\right),
+\qquad \lambda_0=100.
+\end{equation}
+This bounded update is not a reproduction of Safety-Gymnasium or the cited
+2026 physics-informed methods, nor a validated state-of-the-art constrained
+controller. It does not guarantee convergence, zero cost, or physical safety;
+the cost measures deterioration relative to a possibly
+unsafe baseline. Both line-aware variants and the five existing legacy PPO
+checkpoints are evaluated on the same 50 clustered scenarios with and without
+the filter. The legacy policies were trained with a voltage/transformer
+filter but without current limits, so differences involving them mix training
+conditions and cannot isolate the effect of the multiplier.
+
+\subsection{Metrics and Software}
+Charging satisfaction is delivered energy divided by requested energy, capped
+at one, averaged over EVs. Filter activation and violation measures are counts
+of hourly steps, not counts of individual buses. Import cost and export
+revenue are computed from the assumed tariffs; reactive dispatch is reported
+in kvarh. The A2C code uses Stable-Baselines3 with PyTorch on CPU. The final
+run metadata records software versions, seeds, scenario definitions, and
+checkpoints.
+
+\section{Results}
+\subsection{Constraint Stress}
+The stress results show that the constraint checks are exercised: the filter
+activates in a portion of clustered-fleet cases and more frequently under
+tightened headroom. Not all violations are removed. Several annual profile
+days produce unsafe no-EV feeder baselines, so residual post-filter violations
+cannot be attributed solely to EV requests. The filter can also reduce the
+violation score without bringing every monitored value within its limit.
+Table~\ref{tab:stress} reports the paired results, with the deliberately
+stressed case separated from the standard-headroom cases.
+Across the 300 filtered case--scenario episodes, \StressResidualEpisodes\
+(\StressResidualPercent\%) contain at least one post-filter unsafe hour. Of all post-filter unsafe hours,
+\StressResidualHoursUnsafeBase\ occur when the no-EV baseline is unsafe and
+\StressResidualHoursSafeBase\ occur when that baseline is safe. The latter
+directly contradict a blanket claim that a safe baseline always yields a safe
+final dispatch. Cases share scenario seeds and are not independent samples.
+
+\begin{table*}[t]
+\centering
+\caption{Maximum-charge stress results over 50 scenario seeds per case.
+Clustered arrivals are hours 16--18; uniform arrivals are hours 0--16.
+Tight headroom uses 20 EVs, 1.1 times the base load, and a 0.9 p.u.
+transformer limit; other cases use 1.0 for both. Filtered and unfiltered
+runs share initial profile days and sessions. Unsafe steps count hours with
+any voltage or source-transformer violation, in requested / no-EV baseline /
+post-filter order. Score change is post-filter minus baseline aggregate
+violation score per episode; satisfaction is mean EV delivered-energy
+satisfaction.}
+\label{tab:stress}
+\scriptsize
+\input{data/stress_table.tex}
+\end{table*}
+
+Figure~\ref{fig:stress} distinguishes requested unsafe steps from the
+post-filter outcome and no-EV baseline. It illustrates filter activation and
+residual violations rather than providing a formal safety certificate.
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/stress_results.pdf}
+\caption{Mean hourly steps with a bus-voltage or source-transformer violation
+in filtered maximum-charge runs, over 50 seeded scenarios per case. The
+baseline has no EV dispatch; requested and filtered bars show the dispatch
+before and after filtering. Tight headroom uses a 1.1 load multiplier and
+0.9 p.u. transformer limit; other cases use 1.0 for both.}
+\label{fig:stress}
+\end{figure*}
+
+\subsection{A2C Ablations}
+Across the A2C evaluation set, the baseline policy achieves mean satisfaction
+\AblationBaselineSatisfaction\%. The paired mean-satisfaction difference for
+dense service feedback relative to the baseline is
+\AblationDenseDelta\ percentage points. The remaining arms vary discounting, scaling, training duration, or network
+width. Table~\ref{tab:ablation-results} reports mean outcomes across the 250
+training-seed/scenario combinations per arm, and
+Table~\ref{tab:paired-ablations} gives the paired differences. These limited
+ablations do not establish a single causal explanation for A2C performance.
+
+\begin{table}[H]
+\centering
+\caption{A2C ablation outcomes. Means and standard deviations are descriptive
+across five training seeds and 50 shared synthetic scenarios per arm.
+Satisfaction is the mean per-EV delivered fraction of requested energy.
+Filter/violation columns give filter-activation steps/post-filter hours with
+any monitored violation; the energy column gives export/reactive energy in
+that order. Reward return is not compared across reward-scale arms.}
+\label{tab:ablation-results}
+\scriptsize
+\begingroup
+\setlength{\tabcolsep}{2pt}
+\input{data/ablation_table.tex}
+\endgroup
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Paired A2C satisfaction differences from baseline. Intervals use
+two-way percentile bootstrap resampling of five training seeds and 50 shared
+synthetic evaluation scenarios. Values are percentage points (pp); positive
+differences favor the listed arm.}
+\label{tab:paired-ablations}
+\scriptsize
+\input{data/paired_table.tex}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{figures/ablation_satisfaction.pdf}
+\caption{Mean per-EV delivered-energy satisfaction for six A2C arms, each
+aggregated over five training seeds and 50 shared synthetic scenarios.
+Bars show means across 250 episodes and error bars show their standard
+deviation; the arms are described in Table~\ref{tab:ablations}.}
+\label{fig:ablation}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{figures/baseline_learning_curve.pdf}
+\caption{Baseline A2C training returns for the three original seeds in the
+synthetic-session OpenDSS environment. Lines show 24-episode rolling returns;
+the across-seed curve is descriptive and is not a convergence test. Curves
+for the two additional baseline seeds were not retained.}
+\label{fig:learning-curve}
+\end{figure}
+
+Table~\ref{tab:expanded-ablations} reports the seed-level means on the 50
+scenarios. Baseline and dense-service policies achieve
+mean satisfaction of \RewardEvalBaseline\% and \RewardEvalDense\%,
+respectively, averaged over the five trained seeds and 50 scenarios per arm.
+The dense-minus-baseline difference is \RewardEvalDelta\ percentage points.
+For training seeds 42--46 separately, the differences are
+\RewardEvalSeedDeltas\ percentage points, respectively. Thus the broader
+scenario set retains a negative overall mean but shows that the comparison
+depends strongly on training seed. These are not 250 independent training
+runs, and the scenarios use the same synthetic session model.
+
+\begin{table}[H]
+\centering
+\caption{Satisfaction (\%) on 50 shared synthetic scenarios, by training
+seed. Each entry averages 50 episodes from one checkpoint; the mean averages
+the five seed means.}
+\label{tab:expanded-ablations}
+\scriptsize
+\input{data/expanded_ablation_table.tex}
+\end{table}
+
+\subsection{PPO Comparison and Arrival Shift}
+Table~\ref{tab:ppo} compares service and monitored post-filter violations.
+For clustered arrivals, A2C and PPO achieve \PPOEveningActorCritic\% and
+\PPOEveningPPO\% satisfaction, respectively, a PPO-minus-A2C difference
+of \PPOEveningDelta\ percentage points. For uniform arrivals, the respective
+means are \PPOUniformActorCritic\% and \PPOUniformPPO\%, and the difference is
+\PPOUniformDelta\ points. Clustered-arrival differences for training-seed
+labels 42--46 are \PPOEveningSeedDeltas\ points; under uniform arrivals
+they are \PPOUniformSeedDeltas\ points. These descriptive differences cannot
+separate algorithm effects from hyperparameter choices or establish
+generalization to real drivers.
+
+\begin{table}[H]
+\centering
+\caption{A2C and PPO comparison over five trained seeds and 50 shared
+scenarios per arrival pattern. Values are mean satisfaction and mean
+post-filter violation hours per episode; $\Delta$ is PPO minus A2C in
+percentage points.}
+\label{tab:ppo}
+\scriptsize
+\input{data/ppo_comparison_table.tex}
+\end{table}
+
+\subsection{Assumed Line-Current Stress}
+Table~\ref{tab:thermal} reports the hypothetical-current task. At 700 A,
+greedy satisfaction changes from \ThermalGreedyOffSat\% without the filter
+to \ThermalGreedyOnSat\% with it; the corresponding PPO values are
+\ThermalPPOOffSat\% and \ThermalPPOOnSat\%. Filtered greedy and PPO still
+have \ThermalGreedyOnPost\ and \ThermalPPOOnPost\ unsafe hours per episode,
+respectively, compared with \ThermalGreedyOnBase\ and \ThermalPPOOnBase\
+unsafe no-EV baseline hours. Line \texttt{L115} is the highest-current
+overloaded element in these runs. These are illustrative threshold-dependent
+outcomes, not actual conductor overload determinations.
+
+\begin{table}[H]
+\centering
+\caption{Exploratory uniform line-current thresholds on 50 shared clustered
+scenarios. Greedy is maximum charging; PPO uses five existing checkpoints at
+700 A (250 episodes per mode). Unsafe hours include monitored voltage,
+transformer, or hypothetical line-current constraints. Base/post gives no-EV
+baseline and final-dispatch unsafe hours; line post counts hours with any
+hypothetical line-current exceedance. Active counts filter-activation hours;
+$\Delta$score is post-filter minus no-EV baseline per episode. Thresholds are
+not verified equipment ratings.}
+\label{tab:thermal}
+\scriptsize
+\begingroup
+\setlength{\tabcolsep}{1.5pt}
+\input{data/thermal_table.tex}
+\endgroup
+\end{table}
+
+\subsection{Line-Aware PPO Comparison}
+Table~\ref{tab:lagrangian} compares the new line-aware policies with legacy
+PPO. Without the filter, fixed-penalty and dual PPO have mean satisfaction
+of \FixedPPOOffSat\% and \DualPPOOffSat\%, and mean incremental costs of
+\FixedPPOOffCost\ and \DualPPOOffCost\ per episode, respectively. Their
+seed-level mean costs range from \FixedPPOOffCostRange\ and
+\DualPPOOffCostRange. These are aggregate score units, not counts of unsafe
+hours; a lower incremental cost does not imply a safe absolute feeder state.
+The dual variant has both higher mean satisfaction and higher mean cost than
+the fixed variant in these runs; both deliver a small fraction of requested
+energy. This comparison does not establish a general advantage for either
+method.
+The final dual multipliers for seeds 42--46 are \DualFinalMultipliers;
+\DualCeilingCount\ of the five reach the imposed ceiling of 1000. A ceiling
+limits the update rather than proving that the cost target has been met.
+
+\begin{table}[H]
+\centering
+\caption{PPO policies at a hypothetical 700 A limit, averaged over five
+trained seeds and 50 shared scenarios. Fixed and dual PPO train without the
+filter and with the current term; legacy PPO has different training conditions.
+Base/post are no-EV baseline and final-dispatch unsafe hours; line post counts
+hours with a final line-current exceedance. Cost is the episode sum of positive
+incremental constraint scores. Each filter mode has 250 episodes per method.}
+\label{tab:lagrangian}
+\scriptsize
+\begingroup
+\setlength{\tabcolsep}{2pt}
+\input{data/lagrangian_table.tex}
+\endgroup
+\end{table}
+
+\section{Discussion}
+This work extends the earlier scalar-proxy experiment by evaluating signed
+active and reactive dispatch in OpenDSS and deliberately testing constraint
+handling. Use of IEEE 123-bus power flow does not make the complete setup
+empirical: EV sessions, charger placement,
+tariffs, and PV nameplate are synthetic assumptions, and the profile files
+provide temporal variation rather than feeder calibration. The selected
+source-transformer and voltage metrics also do not cover every line or
+equipment limit.
+
+The stress results demonstrate the importance of the no-EV baseline. When
+the feeder is already unsafe, the action filter cannot be expected to restore every
+constraint by scaling EV dispatch alone. The fallback selects a sampled
+dispatch with a lower violation score, but this is a heuristic and not a
+formal safety guarantee. The reported filter activation and residual-violation
+counts should therefore be read as behavior under these simulation conditions,
+not as evidence of safe deployment.
+Snapshot-mode static regulator controls do not reproduce realistic regulator
+delays or coordination with other feeder devices. Because filter trials
+involve repeated power-flow solves within one hourly interval, the reported
+behavior is also specific to this control-state handling.
+
+The six-arm A2C comparison uses five independent training seeds and 50
+scenarios per arm. Differences between reward arms are suggestive only;
+the seed count and environment-specific session distributions, including
+truncation of overnight sessions at midnight, do not support broad claims about
+the effectiveness of reward shaping or neural-network architecture. The
+reward-scale comparison is interpreted through satisfaction and physical
+metrics, not raw return. The inclusion of reactive power, V2G, and tariffs
+makes those control dimensions available, but does not establish that the
+learned policy has discovered an economically or physically optimal response.
+Equation~\eqref{eq:reward-timing} shows that even with identical physical
+trajectories the two discounted service objectives generally differ. Earlier
+positive increments receive more weight under dense feedback, while negative
+increments from V2G can have the opposite effect. Tariff costs and the
+filter-induced changes to dispatch add competing incentives. The observed
+negative mean is not, by itself, evidence that reward timing causes poorer
+service: the training-seed differences vary considerably, and only five
+models per arm were trained.
+The separate A2C--PPO comparison tests a synthetic arrival shift. The
+line-aware dual PPO is an additional constrained-learning baseline, not a
+reproduction of the physics-informed methods; the policies were not
+exhaustively tuned.
+
+The contribution is limited to an implementation-level diagnostic and a
+stress-and-ablation characterization, not a new algorithm, a formal
+safety method, or an empirical utility study. Larger seed counts, broader
+profile-day coverage, measured charging-session distributions, calibrated
+tariff data and line ratings, conductor thermal dynamics, communication failures, realistic regulator
+delays, and comparisons with optimization-based schedules and established
+constrained or physics-informed methods would be required
+before drawing operational conclusions \cite{Badr2026EVReactive}.
+
+\subsection{Lessons for Practitioners}
+The results support reporting no-EV and post-dispatch violations separately,
+including failures when the baseline is safe. Testing under intentionally
+tightened limits can reveal filter behavior that normal operation does not
+exercise. Line-current thresholds and tariffs remain assumptions until
+supported by equipment and utility data. Multiple training seeds and
+scenario-level metrics should be reported without treating evaluation
+episodes as independent training runs.
+
+\section{Conclusion}
+This work examined EV charging control through feeder-coupled stress tests,
+reward ablations, and synthetic arrival shifts. The stress tests distinguish
+filter activation from constraint satisfaction and expose violations already
+present without EV dispatch. The reward analysis shows that dense and
+departure-scored feedback can optimize different discounted objectives. Across 50 scenarios,
+the dense-minus-delayed satisfaction difference remains negative on average
+but varies across five training seeds. The five-seed PPO
+comparison, line-aware training, and synthetic arrival shift broaden the
+diagnostic without establishing field performance. These observations
+diagnose one synthetic-session setup; they are not evidence of a formal safety
+guarantee, general algorithm superiority, or field readiness.
+
+\section*{Data and Code Availability}
+The manuscript bundle contains the local hourly load/PV profile files used in
+the simulation, derived stress and ablation results, additional reward
+evaluation, five-seed ablation, PPO-comparison and hypothetical-current
+episode data, line-aware PPO episode results, checkpoint hashes, run metadata,
+and figures.
+EV sessions are synthetic, and tariff values are assumed experimental inputs;
+neither represents measured customer or utility data. The OpenDSS feeder
+master, source code, final checkpoints, training histories, experiment scripts,
+and result files are staged in a checksummed local benchmark archive. This archive has not been
+publicly deposited; the provenance and redistribution terms of the local
+feeder and profile files, and a license for the project code, must be resolved
+before release. Re-running the experiments requires the staged assets and
+OpenDSSDirect; numerical reproducibility across environments is not guaranteed.
+
+\bibliographystyle{unsrt}
+\bibliography{references}
+\end{document}

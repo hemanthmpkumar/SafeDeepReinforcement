@@ -1,0 +1,183 @@
+{
+  "environment": "OpenDSSDirect IEEE 123-bus feeder",
+  "ev_count": 10,
+  "arrival_pattern": "evening_cluster",
+  "pv_nameplate_kw": 20.4,
+  "filter_enabled": true,
+  "training_seeds": [
+    42,
+    43,
+    44
+  ],
+  "evaluation_scenario_seeds": [
+    1042,
+    1043,
+    1044,
+    1045,
+    1046
+  ],
+  "evaluation_design": "Each trained model is evaluated on the same independently seeded scenarios.",
+  "action_layout": "first N active-power fractions, followed by N reactive-power fractions",
+  "constraints": {
+    "voltage_limits_pu": [
+      0.95,
+      1.05
+    ],
+    "transformer_rating_kva": 5000,
+    "transformer_limit_pu": 1.0,
+    "filter_iterations": 14
+  },
+  "tariffs": {
+    "import_usd_per_kwh": [
+      0.11,
+      0.11,
+      0.11,
+      0.11,
+      0.11,
+      0.11,
+      0.18,
+      0.18,
+      0.18,
+      0.18,
+      0.18,
+      0.18,
+      0.18,
+      0.18,
+      0.18,
+      0.32,
+      0.32,
+      0.32,
+      0.32,
+      0.32,
+      0.18,
+      0.18,
+      0.13,
+      0.13
+    ],
+    "export_usd_per_kwh": [
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05
+    ],
+    "tariff_cost_weight": 0.25
+  },
+  "paired_bootstrap": {
+    "method": "two-way percentile bootstrap over training seeds and shared scenarios",
+    "resamples": 10000,
+    "seed": 20260624
+  },
+  "a2c_common": {
+    "learning_rate": 0.001,
+    "n_steps": 24,
+    "gae_lambda": 1.0,
+    "ent_coef": 0.0,
+    "vf_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "rms_prop_eps": 1e-05,
+    "use_rms_prop": true,
+    "normalize_advantage": false,
+    "activation": "ReLU",
+    "device": "cpu"
+  },
+  "ablations": [
+    {
+      "name": "baseline",
+      "gamma": 0.95,
+      "reward_timing": "delayed",
+      "reward_scale": 1.0,
+      "network_widths": [
+        64,
+        32
+      ],
+      "training_timesteps": 51840
+    },
+    {
+      "name": "lower_discount",
+      "gamma": 0.8,
+      "reward_timing": "delayed",
+      "reward_scale": 1.0,
+      "network_widths": [
+        64,
+        32
+      ],
+      "training_timesteps": 51840
+    },
+    {
+      "name": "dense_service_reward",
+      "gamma": 0.95,
+      "reward_timing": "dense",
+      "reward_scale": 1.0,
+      "network_widths": [
+        64,
+        32
+      ],
+      "training_timesteps": 51840
+    },
+    {
+      "name": "reward_scale_0_1",
+      "gamma": 0.95,
+      "reward_timing": "delayed",
+      "reward_scale": 0.1,
+      "network_widths": [
+        64,
+        32
+      ],
+      "training_timesteps": 51840
+    },
+    {
+      "name": "short_training",
+      "gamma": 0.95,
+      "reward_timing": "delayed",
+      "reward_scale": 1.0,
+      "network_widths": [
+        64,
+        32
+      ],
+      "training_timesteps": 12960
+    },
+    {
+      "name": "narrow_network",
+      "gamma": 0.95,
+      "reward_timing": "delayed",
+      "reward_scale": 1.0,
+      "network_widths": [
+        32
+      ],
+      "training_timesteps": 51840
+    }
+  ],
+  "software": {
+    "python": "3.12.4",
+    "numpy": "2.4.6",
+    "stable_baselines3": "2.9.2",
+    "torch": "2.13.0",
+    "gymnasium": "1.4.0",
+    "opendssdirect.py": "0.9.4"
+  },
+  "checkpoint_glob": "models/<ablation>/seed_<training_seed>.zip",
+  "limitations": [
+    "Ablation outcomes are specific to this synthetic-session OpenDSS benchmark.",
+    "The small seed and scenario counts support diagnostic comparisons, not broad generalization claims."
+  ]
+}

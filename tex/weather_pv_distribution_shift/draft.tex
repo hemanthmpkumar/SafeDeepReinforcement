@@ -1,0 +1,76 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{amsmath}
+\title{Distributional Shift in Deep Reinforcement Learning Volt-VAR Control under Seasonal and PV Variability}
+\author{Daniel M. Glover and Anamika Dubey}
+\begin{document}
+\maketitle
+\begin{abstract}
+Distribution network voltage control policies may fail when deployed under operating
+conditions that differ from their training distribution. This research direction
+examines distributional shift caused by seasonal weather, PV capacity changes,
+cloud ramps, load dynamics, and sensor noise. The proposed framework combines GP
+state-domain monitoring, barrier-filtered action selection, and a validated fallback
+controller to prevent unsafe DRL decisions.
+\end{abstract}
+
+\section{Motivation}
+A policy trained during one weather and PV regime can encounter lower cloud cover,
+higher penetrations, or unusual load conditions after deployment. These shifts can
+change state distributions without necessarily changing the physical voltage
+constraints. The system must recognize when its action is no longer supported by training
+experience.
+
+\section{Shift Scenarios}
+Four shift classes are proposed:
+\begin{enumerate}
+\item \textbf{Legacy control activation:} new or existing voltage-control equipment
+changes system response.
+\item \textbf{Dynamic loading:} load multipliers and time-of-day behavior change.
+\item \textbf{Telemetry corruption:} measurements contain noise or bounded attacks.
+\item \textbf{PV penetration growth:} nameplate PV capacity increases beyond training.
+\end{enumerate}
+Additional scenarios include seasonal profile shifts and rapid cloud-induced ramps.
+
+\section{Shift Quantification}
+The difference between training distribution $p(x)$ and test distribution $q(x)$ can
+be measured by Kullback--Leibler divergence:
+\[
+D_{KL}(p(x)\|q(x)).
+\]
+Policy degradation is reported through return loss, voltage deviation, violation count,
+and maximum excursion.
+
+\section{Hybrid GP-DRL Monitor}
+The GP classifier is trained on in-distribution states gathered during DRL training.
+At each timestep, it estimates $P(y=\mathrm{InD}|x)$ and predictive uncertainty.
+An OOD alarm is raised when confidence or a calibrated threshold indicates that the
+observation falls outside the represented operating domain.
+
+\section{Safe Response Policy}
+When OOD behavior is detected, the system may hold the previous action, apply standard
+IEEE 1547 droop or an MPC fallback, execute only barrier-certified actions, or notify a
+human operator. The response depends on severity and duration.
+
+\section{Case Study}
+The IEEE 123-bus feeder provides the baseline system. Profiles should include at least
+two seasonal regimes and several PV scaling levels. A 30-day evaluation horizon allows
+comparison across base, shifted, and monitored conditions.
+
+\section{Metrics and Ablation Study}
+The ablation study compares the following policies:
+\begin{itemize}
+\item DRL without shift adaptation
+\item DRL with barrier filter
+\item GP-monitored DRL
+\item GP-monitored DRL with fallback
+\item Operator intervention threshold variants
+\end{itemize}
+Metrics include policy reward, bus voltage distribution, constraint violations,
+OOD accuracy, GP calibration, fallback activation frequency, and energy loss.
+
+\section{Expected Contribution}
+This study will show how to distinguish poor policy performance from an underrepresented
+operating domain and determine whether GP monitoring can trigger intervention early
+enough to prevent unsafe voltage excursions.
+\end{document}

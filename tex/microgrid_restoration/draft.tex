@@ -1,0 +1,72 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{amsmath}
+\title{Safe Deep Reinforcement Learning for Distribution Network Service Restoration and Microgrid Formation}
+\author{Daniel M. Glover and Anamika Dubey}
+\begin{document}
+\maketitle
+\begin{abstract}
+Distribution system restoration is a safety-critical discrete control problem involving
+switching operations, DER availability, critical-load priority, topology feasibility,
+voltage limits, and restoration time. This research direction develops a safe DRL
+method that validates every switching candidate before execution using power-flow
+constraints, barrier-style feasibility checks, and uncertainty-aware sequence screening.
+\end{abstract}
+
+\section{Motivation}
+Faults and extreme weather can leave parts of a distribution feeder disconnected.
+Restoration must react to limited telemetry and unavailable assets while preserving
+network radiality and avoiding energization of infeasible islands. Deep networks can
+rank switching decisions, but unconstrained learned actions may violate topology or
+capacity constraints.
+
+\section{MDP Formulation}
+The state includes switch status $c_t$, fault location $f_t$, bus energization $e_t$,
+DER availability $g_t$, critical-load status $l_t$, and measured voltage:
+\[
+s_t=[c_t,f_t,e_t,g_t,l_t,v_t].
+\]
+A discrete action closes or opens one switch or forms a microgrid boundary:
+\[
+a_t\in\{0,\ldots,N_{\mathrm{switch}}-1\}.
+\]
+
+The reward can be
+\[
+R_t=w_rR_t^{restored}-w_sN_t^{switch}-w_fF_t-w_vV_t,
+\]
+where $R_t^{restored}$ is weighted restored load, $N_t^{switch}$ is switching effort,
+$F_t$ represents fault isolation failure, and $V_t$ is voltage violation.
+
+\section{Hard Constraints}
+A candidate action is executable only if it yields an energized radial configuration,
+isolates the fault, maintains DER capacity, satisfies bus voltages, and does not exceed
+line or transformer limits. Candidate sequences should be verified by power flow or a
+fast GP feasibility surrogate.
+
+\section{Three-Stage Safety}
+Stage I penalizes infeasible switches and incomplete restoration. Stage II imposes
+constraint expectations across sampled fault scenarios. Stage III rejects infeasible
+sequences and escalates ambiguous topology or measurement states to an operator.
+
+\section{GP-Assisted Candidate Screening}
+A GP surrogate can rank candidate islands by predicted voltage feasibility and
+uncertainty. This reduces the number of candidates that require full power-flow
+validation. The GP should be trained on the IEEE 123-bus topology and varied load,
+PV, and DER conditions.
+
+\section{Case Study}
+The study should include single-line faults, switch availability loss, partial
+measurement, DER outage, and restoration of differing critical-load priority groups.
+Evaluation should begin on a single fault and expand to multiple random fault sets.
+
+\section{Metrics}
+Metrics include restored weighted critical load, restoration time, switching operations,
+power-flow failures, radiality violations, voltage violations, DER capacity violations,
+and GP candidate-screening accuracy.
+
+\section{Expected Contribution}
+The expected result is a restoration policy that integrates DRL action ranking with
+topology-aware and power-flow-based safety validation. This is more directly deployable
+than an unconstrained switching policy learned only from reward.
+\end{document}

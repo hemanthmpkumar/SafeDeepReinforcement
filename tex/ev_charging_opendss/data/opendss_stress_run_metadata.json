@@ -1,0 +1,117 @@
+{
+  "feeder": "IEEE 123-bus, local feeder/123Bus/IEEE123Master.dss",
+  "power_flow_engine": "OpenDSSDirect",
+  "case_definitions": [
+    {
+      "name": "normal_uniform_10ev",
+      "ev_count": 10,
+      "arrival_pattern": "uniform",
+      "load_multiplier": 1.0,
+      "transformer_limit_pu": 1.0
+    },
+    {
+      "name": "normal_clustered_10ev",
+      "ev_count": 10,
+      "arrival_pattern": "evening_cluster",
+      "load_multiplier": 1.0,
+      "transformer_limit_pu": 1.0
+    },
+    {
+      "name": "clustered_20ev",
+      "ev_count": 20,
+      "arrival_pattern": "evening_cluster",
+      "load_multiplier": 1.0,
+      "transformer_limit_pu": 1.0
+    },
+    {
+      "name": "clustered_30ev",
+      "ev_count": 30,
+      "arrival_pattern": "evening_cluster",
+      "load_multiplier": 1.0,
+      "transformer_limit_pu": 1.0
+    },
+    {
+      "name": "clustered_40ev",
+      "ev_count": 40,
+      "arrival_pattern": "evening_cluster",
+      "load_multiplier": 1.0,
+      "transformer_limit_pu": 1.0
+    },
+    {
+      "name": "clustered_20ev_tight_headroom",
+      "ev_count": 20,
+      "arrival_pattern": "evening_cluster",
+      "load_multiplier": 1.1,
+      "transformer_limit_pu": 0.9
+    }
+  ],
+  "scenario_seeds": [
+    2000,
+    2001,
+    2002,
+    2003,
+    2004,
+    2005,
+    2006,
+    2007,
+    2008,
+    2009,
+    2010,
+    2011,
+    2012,
+    2013,
+    2014,
+    2015,
+    2016,
+    2017,
+    2018,
+    2019,
+    2020,
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027,
+    2028,
+    2029,
+    2030,
+    2031,
+    2032,
+    2033,
+    2034,
+    2035,
+    2036,
+    2037,
+    2038,
+    2039,
+    2040,
+    2041,
+    2042,
+    2043,
+    2044,
+    2045,
+    2046,
+    2047,
+    2048,
+    2049
+  ],
+  "pv_nameplate_kw": 20.4,
+  "policy": "maximum requested active power, zero requested reactive power",
+  "comparison": "same scenarios with action filter enabled and disabled",
+  "action_layout": "first N active-power fractions, followed by N reactive-power fractions",
+  "constraints": {
+    "voltage_limits_pu": [
+      0.95,
+      1.05
+    ],
+    "transformer_rating_kva": 5000,
+    "transformer_limit_by_case_pu": "stored in each case definition",
+    "filter_iterations": 14
+  },
+  "files": [
+    "stress_episode_metrics.csv",
+    "stress_summary.csv"
+  ]
+}

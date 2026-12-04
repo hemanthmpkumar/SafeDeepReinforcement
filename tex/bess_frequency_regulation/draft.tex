@@ -1,0 +1,80 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{amsmath,amssymb}
+\title{Safe Deep Reinforcement Learning for BESS Participation in Distribution-Level Frequency Regulation}
+\author{Daniel M. Glover and Anamika Dubey}
+\begin{document}
+\maketitle
+\begin{abstract}
+Aggregated battery energy storage systems can provide frequency regulation and local
+voltage support, but only if dispatched within power, SoC, and feeder limits. This
+paper proposes a three-stage safe DRL formulation for centrally coordinated BESS
+dispatch. It combines regulation-tracking rewards, constrained Markov decision
+processes, barrier-projected actions, and a coregionalized GP surrogate that predicts
+future states and uncertainty.
+\end{abstract}
+
+\section{Motivation}
+An aggregator can receive a real-power regulation instruction and distribute it among
+multiple BESS units. Poor dispatch can leave units depleted, saturate power ratings,
+alter bus voltages, or fail to meet the aggregate instruction.
+
+\section{MDP and CMDP Formulation}
+The state includes the regulation signal $r_t$, target aggregate power $P_t^*$,
+individual SoC $E_t^i$, individual power $P_t^i$, feeder voltages, and feeder loading:
+\[
+s_t=[r_t,P_t^*,E_t^1,\ldots,E_t^N,P_t^1,\ldots,P_t^N,v_t,P_t^L].
+\]
+The action is the vector of BESS charge/discharge setpoints:
+\[
+a_t=[P_t^{BESS,1},\ldots,P_t^{BESS,N}],\qquad
+P_i^{\min}\leq P_t^i\leq P_i^{\max}.
+\]
+
+The objective is
+\[
+\min_{\pi}\mathbb{E}\sum_t
+\left(
+\left|P_t^*-\sum_iP_t^i\right|
+w_r+
+w_c C_t+
+w_v V_t+
+w_s S_t
+\right).
+\]
+Constraints include
+\[
+E_i^{\min}\leq E_t^i+\Delta t P_t^i\leq E_i^{\max},
+\]
+\[
+\sum_iP_t^i=P_t^*,\qquad
+P_t^{i,c}P_t^{i,d}=0,
+\]
+and feeder voltage limits.
+
+\section{Safety Architecture}
+The reward-only baseline enforces constraints primarily through penalties. The Stage II
+policy uses CMDP constraints or chance constraints on aggregate tracking and individual
+SoC. The Stage III filter validates every action against next-step SoC, power ratings,
+voltage feasibility, and ramp limits before dispatch.
+
+\section{CMOGP Surrogate}
+A coregionalized multi-output GP learns correlated next-step voltages and BESS states
+from MPC or OpenDSS trajectories. Sparse inducing points can limit training cost.
+The GP uncertainty can trigger fallback dispatch when a requested state is poorly modeled.
+
+\section{Case Study}
+The IEEE 123-bus system should include four to ten BESS units at selected feeder buses.
+The synthetic regulation signal should include ramps, pulsed instructions, long intervals,
+and rare extreme deviations. Local PV and load profiles provide realistic feeder context.
+
+\section{Baselines and Metrics}
+Baselines include proportional dispatch, MPC, reward-only PPO or A2C, and CMDP DRL.
+Metrics include regulation error, SoC violation, voltage violation, charge/discharge
+cycling, switching cost, GP prediction error, and solve time.
+
+\section{Expected Contribution}
+The work will determine whether uncertainty-aware GP and barrier methods improve
+multi-resource BESS dispatch compared with conventional DRL. It also clarifies whether
+GP surrogates are suitable for short-horizon safety filtering and long-horizon planning.
+\end{document}
